@@ -1,0 +1,296 @@
+"""
+Redis cache manager for application caching.
+Handles connection lifecycle, caching strategies, and cache invalidation.
+"""
+import json
+import logging
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional, Union
+
+import redis
+from app.core.config import get_settings
+
+logger = logging.getLogger(__name__)
+
+
+class CacheManager:
+    """Manages Redis connections and caching operations."""
+    
+    def __init__(self):
+        self.settings = get_settings()
+        self._redis: Optional[redis.Redis] = None
+        
+    def get_redis(self) -> redis.Redis:
+        """Get or create Redis connection."""
+        if self._redis is None:
+            try:
+                self._redis = redis.Redis(**self.settings.redis_connection_kwargs)
+                # Test connection
+                self._redis.ping()
+                logger.info("Connected to Redis successfully")
+            except Exception as e:
+                logger.error(f"Failed to connect to Redis: {e}")
+                raise
+        return self._redis
+    
+    def _serialize_value(self, value: Any) -> str:
+        """Serialize value for Redis storage."""
+        if isinstance(value, (dict, list)):
+            return json.dumps(value, default=str, ensure_ascii=False)
+        elif isinstance(value, (datetime, timedelta)):
+            return value.isoformat()
+        else:
+            return str(value)
+    
+    def _deserialize_value(self, value: str, value_type: Optional[str] = None) -> Any:
+        """Deserialize value from Redis storage."""
+        if not value:
+            return None
+            
+        if value_type == 'json' or (value.startswith('{') or value.startswith('[')):
+            try:
+                return json.loads(value)
+            except json.JSONDecodeError:
+                return value
+        
+        # Try to parse as number
+        try:
+            if '.' in value:
+                return float(value)
+            else:
+                return int(value)
+        except ValueError:
+            pass
+        
+        # Try to parse as datetime
+        try:
+            return datetime.fromisoformat(value)
+        except ValueError:
+            pass
+        
+        return value
+    
+    def set(self, key: str, value: Any, ttl: Optional[int] = None) -> bool:
+        """Set a value in cache with optional TTL."""
+        try:
+            redis_client = self.get_redis()
+            cache_key = self.settings.get_cache_key(key)
+            serialized_value = self._serialize_value(value)
+            
+            if ttl is None:
+                ttl = self.settings.cache_ttl
+            
+            result = redis_client.setex(cache_key, ttl, serialized_value)
+            logger.debug(f"Cached key: {cache_key} with TTL: {ttl}")
+            return result
+            
+        except Exception as e:
+            logger.error(f"Failed to set cache key {key}: {e}")
+            return False
+    
+    def get(self, key: str, default: Any = None) -> Any:
+        """Get a value from cache."""
+        try:
+            redis_client = self.get_redis()
+            cache_key = self.settings.get_cache_key(key)
+            
+            cached_value = redis_client.get(cache_key)
+            if cached_value is None:
+                logger.debug(f"Cache miss for key: {cache_key}")
+                return default
+            
+            logger.debug(f"Cache hit for key: {cache_key}")
+            return self._deserialize_value(cached_value.decode('utf-8'))
+            
+        except Exception as e:
+            logger.error(f"Failed to get cache key {key}: {e}")
+            return default
+    
+    def delete(self, key: str) -> bool:
+        """Delete a key from cache."""
+        try:
+            redis_client = self.get_redis()
+            cache_key = self.settings.get_cache_key(key)
+            
+            result = redis_client.delete(cache_key)
+            logger.debug(f"Deleted cache key: {cache_key}")
+            return bool(result)
+            
+        except Exception as e:
+            logger.error(f"Failed to delete cache key {key}: {e}")
+            return False
+    
+    def exists(self, key: str) -> bool:
+        """Check if a key exists in cache."""
+        try:
+            redis_client = self.get_redis()
+            cache_key = self.settings.get_cache_key(key)
+            
+            return bool(redis_client.exists(cache_key))
+            
+        except Exception as e:
+            logger.error(f"Failed to check cache key existence {key}: {e}")
+            return False
+    
+    def get_ttl(self, key: str) -> int:
+        """Get TTL for a cache key."""
+        try:
+            redis_client = self.get_redis()
+            cache_key = self.settings.get_cache_key(key)
+            
+            return redis_client.ttl(cache_key)
+            
+        except Exception as e:
+            logger.error(f"Failed to get TTL for cache key {key}: {e}")
+            return -1
+    
+    def extend_ttl(self, key: str, ttl: int) -> bool:
+        """Extend TTL for a cache key."""
+        try:
+            redis_client = self.get_redis()
+            cache_key = self.settings.get_cache_key(key)
+            
+            result = redis_client.expire(cache_key, ttl)
+            logger.debug(f"Extended TTL for cache key: {cache_key} to {ttl}")
+            return bool(result)
+            
+        except Exception as e:
+            logger.error(f"Failed to extend TTL for cache key {key}: {e}")
+            return False
+    
+    def delete_pattern(self, pattern: str) -> int:
+        """Delete all keys matching a pattern."""
+        try:
+            redis_client = self.get_redis()
+            cache_pattern = self.settings.get_cache_key(pattern)
+            
+            keys = redis_client.keys(cache_pattern)
+            if keys:
+                result = redis_client.delete(*keys)
+                logger.info(f"Deleted {result} keys matching pattern: {cache_pattern}")
+                return result
+            return 0
+            
+        except Exception as e:
+            logger.error(f"Failed to delete keys with pattern {pattern}: {e}")
+            return 0
+    
+    def flush_all(self) -> bool:
+        """Flush all cache (use with caution)."""
+        try:
+            redis_client = self.get_redis()
+            redis_client.flushdb()
+            logger.warning("Flushed entire Redis database")
+            return True
+            
+        except Exception as e:
+            logger.error(f"Failed to flush Redis database: {e}")
+            return False
+    
+    def get_stats(self) -> Dict[str, Any]:
+        """Get Redis statistics."""
+        try:
+            redis_client = self.get_redis()
+            info = redis_client.info()
+            
+            return {
+                'connected_clients': info.get('connected_clients', 0),
+                'used_memory': info.get('used_memory_human', '0B'),
+                'keyspace_hits': info.get('keyspace_hits', 0),
+                'keyspace_misses': info.get('keyspace_misses', 0),
+                'total_commands_processed': info.get('total_commands_processed', 0),
+                'uptime_in_seconds': info.get('uptime_in_seconds', 0)
+            }
+            
+        except Exception as e:
+            logger.error(f"Failed to get Redis stats: {e}")
+            return {}
+
+
+# Cache decorators
+def cached(ttl: Optional[int] = None, key_prefix: Optional[str] = None):
+    """Decorator to cache function results."""
+    def decorator(func):
+        def wrapper(*args, **kwargs):
+            cache = get_cache()
+            
+            # Generate cache key from function name and arguments
+            key_parts = [key_prefix or func.__name__]
+            key_parts.extend([str(arg) for arg in args])
+            key_parts.extend([f"{k}:{v}" for k, v in sorted(kwargs.items())])
+            cache_key = ":".join(key_parts)
+            
+            # Try to get from cache
+            cached_result = cache.get(cache_key)
+            if cached_result is not None:
+                logger.debug(f"Cache hit for function: {func.__name__}")
+                return cached_result
+            
+            # Execute function and cache result
+            result = func(*args, **kwargs)
+            cache.set(cache_key, result, ttl)
+            logger.debug(f"Cached result for function: {func.__name__}")
+            
+            return result
+        return wrapper
+    return decorator
+
+
+def invalidate_cache(pattern: str):
+    """Invalidate cache entries matching pattern."""
+    cache = get_cache()
+    return cache.delete_pattern(pattern)
+
+
+# Global cache manager instance
+cache_manager = CacheManager()
+
+
+def get_cache() -> CacheManager:
+    """Get cache manager instance."""
+    return cache_manager
+
+
+# Specific cache key generators for the application
+class CacheKeys:
+    """Cache key constants and generators."""
+    
+    INDEX_PERFORMANCE = "index_performance"
+    INDEX_COMPOSITION = "index_composition"
+    COMPOSITION_CHANGES = "composition_changes"
+    STOCK_DATA = "stock_data"
+    
+    @staticmethod
+    def index_performance(start_date: str, end_date: str) -> str:
+        return f"{CacheKeys.INDEX_PERFORMANCE}:{start_date}:{end_date}"
+    
+    @staticmethod
+    def index_composition(date: str) -> str:
+        return f"{CacheKeys.INDEX_COMPOSITION}:{date}"
+    
+    @staticmethod
+    def composition_changes(start_date: str, end_date: str) -> str:
+        return f"{CacheKeys.COMPOSITION_CHANGES}:{start_date}:{end_date}"
+    
+    @staticmethod
+    def stock_data(symbol: str, date: str) -> str:
+        return f"{CacheKeys.STOCK_DATA}:{symbol}:{date}"
+    
+    @staticmethod
+    def invalidate_date_range(start_date: str, end_date: str):
+        """Invalidate all caches for a date range."""
+        cache = get_cache()
+        patterns = [
+            f"{CacheKeys.INDEX_PERFORMANCE}:*{start_date}*",
+            f"{CacheKeys.INDEX_PERFORMANCE}:*{end_date}*",
+            f"{CacheKeys.INDEX_COMPOSITION}:{start_date}",
+            f"{CacheKeys.INDEX_COMPOSITION}:{end_date}",
+            f"{CacheKeys.COMPOSITION_CHANGES}:*{start_date}*",
+            f"{CacheKeys.COMPOSITION_CHANGES}:*{end_date}*",
+        ]
+        
+        total_deleted = 0
+        for pattern in patterns:
+            total_deleted += cache.delete_pattern(pattern)
+        
+        return total_deleted
