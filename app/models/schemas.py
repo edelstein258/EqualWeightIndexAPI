@@ -2,7 +2,7 @@
 Pydantic models for API request/response data structures.
 Defines data validation and serialization schemas.
 """
-from datetime import date, datetime
+from datetime import date as Date, datetime
 from decimal import Decimal
 from typing import List, Optional, Union
 
@@ -37,7 +37,7 @@ class StockInfo(BaseModel):
 class DailyStockData(BaseModel):
     """Daily stock price and market cap data."""
     symbol: str = Field(..., description="Stock ticker symbol")
-    date: date = Field(..., description="Trading date")
+    date: Date = Field(..., description="Trading date")
     open_price: Optional[Decimal] = Field(None, description="Opening price")
     high_price: Optional[Decimal] = Field(None, description="High price")
     low_price: Optional[Decimal] = Field(None, description="Low price")
@@ -50,14 +50,14 @@ class DailyStockData(BaseModel):
     class Config:
         json_encoders = {
             Decimal: lambda v: float(v),
-            date: lambda v: v.isoformat()
+            Date: lambda v: v.isoformat()
         }
 
 
 # Index-related models
 class IndexComposition(BaseModel):
     """Index composition for a specific date."""
-    date: date = Field(..., description="Composition date")
+    date: Date = Field(..., description="Composition date")
     symbol: str = Field(..., description="Stock ticker symbol")
     company_name: Optional[str] = Field(None, description="Company name")
     sector: Optional[str] = Field(None, description="Business sector")
@@ -71,13 +71,13 @@ class IndexComposition(BaseModel):
     class Config:
         json_encoders = {
             Decimal: lambda v: float(v),
-            date: lambda v: v.isoformat()
+            Date: lambda v: v.isoformat()
         }
 
 
 class IndexPerformance(BaseModel):
     """Index performance data."""
-    date: date = Field(..., description="Performance date")
+    date: Date = Field(..., description="Performance date")
     index_value: Decimal = Field(..., description="Index level")
     daily_return: Optional[Decimal] = Field(None, description="Daily return percentage")
     cumulative_return: Optional[Decimal] = Field(None, description="Cumulative return from inception")
@@ -89,13 +89,13 @@ class IndexPerformance(BaseModel):
     class Config:
         json_encoders = {
             Decimal: lambda v: float(v),
-            date: lambda v: v.isoformat()
+            Date: lambda v: v.isoformat()
         }
 
 
 class CompositionChange(BaseModel):
     """Index composition change record."""
-    date: date = Field(..., description="Change date")
+    date: Date = Field(..., description="Change date")
     symbol: str = Field(..., description="Stock ticker symbol")
     action: str = Field(..., description="Action: ENTER or EXIT")
     previous_rank: Optional[int] = Field(None, description="Previous rank (for exits)")
@@ -113,15 +113,15 @@ class CompositionChange(BaseModel):
     class Config:
         json_encoders = {
             Decimal: lambda v: float(v),
-            date: lambda v: v.isoformat()
+            Date: lambda v: v.isoformat()
         }
 
 
 # Request models
 class BuildIndexRequest(BaseModel):
     """Request model for building index."""
-    start_date: date = Field(..., description="Start date for index construction")
-    end_date: Optional[date] = Field(None, description="End date for index construction (optional)")
+    start_date: Date = Field(..., description="Start date for index construction")
+    end_date: Optional[Date] = Field(None, description="End date for index construction (optional)")
     force_rebuild: bool = Field(default=False, description="Force rebuild even if data exists")
     
     @validator('end_date')
@@ -132,14 +132,14 @@ class BuildIndexRequest(BaseModel):
     
     class Config:
         json_encoders = {
-            date: lambda v: v.isoformat()
+            Date: lambda v: v.isoformat()
         }
 
 
 class ExportDataRequest(BaseModel):
     """Request model for data export."""
-    start_date: Optional[date] = Field(None, description="Start date for export")
-    end_date: Optional[date] = Field(None, description="End date for export")
+    start_date: Optional[Date] = Field(None, description="Start date for export")
+    end_date: Optional[Date] = Field(None, description="End date for export")
     include_performance: bool = Field(default=True, description="Include performance data")
     include_compositions: bool = Field(default=True, description="Include composition data")
     include_changes: bool = Field(default=True, description="Include composition changes")
@@ -159,7 +159,7 @@ class ExportDataRequest(BaseModel):
     
     class Config:
         json_encoders = {
-            date: lambda v: v.isoformat()
+            Date: lambda v: v.isoformat()
         }
 
 
