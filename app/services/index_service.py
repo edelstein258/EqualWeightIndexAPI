@@ -73,7 +73,9 @@ class IndexConstructionService:
                     if existing_composition is not None:
                         previous_composition = existing_composition
                     if existing_performance is not None:
-                        previous_index_value = float(existing_performance['index_value'])\n                    \n                    dates_processed.append(current_date.isoformat())
+                        previous_index_value = float(existing_performance['index_value'])
+                    
+                    dates_processed.append(current_date.isoformat())
                     continue
                 
                 # Build composition for the current date
