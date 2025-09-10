@@ -16,6 +16,9 @@ from app.models.schemas import (
 )
 from app.core.database import get_db, DatabaseManager
 from app.core.cache import get_cache, CacheManager
+from app.services.index_service import IndexConstructionService
+from app.services.data_service import DataRetrievalService
+from app.services.export_service import ExportService
 
 logger = structlog.get_logger(__name__)
 
@@ -41,16 +44,28 @@ async def build_index(
     try:
         logger.info("Building index", start_date=request.start_date, end_date=request.end_date)
         
-        # TODO: Implement index construction logic
-        # This will be implemented in the services module
+        # Initialize index construction service
+        index_service = IndexConstructionService(db=db)
         
-        # Placeholder response
+        # Set end_date to start_date if not provided
+        end_date = request.end_date or request.start_date
+        
+        # Build the index
+        result = await index_service.build_index_for_date_range(
+            start_date=request.start_date,
+            end_date=end_date,
+            force_rebuild=request.force_rebuild
+        )
+        
+        if not result["success"]:
+            raise HTTPException(status_code=500, detail=f"Index construction failed: {result.get('error', 'Unknown error')}")
+        
         return BuildIndexResponse(
-            message="Index construction not yet implemented",
-            dates_processed=[],
-            compositions_created=0,
-            performance_records_created=0,
-            changes_detected=0
+            message="Index construction completed successfully",
+            dates_processed=result["dates_processed"],
+            compositions_created=result["compositions_created"],
+            performance_records_created=result["performance_records_created"],
+            changes_detected=result["changes_detected"]
         )
         
     except Exception as e:
@@ -78,16 +93,21 @@ async def get_index_performance(
         
         logger.info("Getting index performance", start_date=start_date, end_date=end_date)
         
-        # TODO: Implement performance retrieval logic with caching
-        # This will be implemented in the services module
+        # Initialize data retrieval service
+        data_service = DataRetrievalService(db=db, cache=cache)
         
-        # Placeholder response
+        # Get performance data
+        result = await data_service.get_index_performance(start_date, end_date)
+        
+        if not result["success"]:
+            raise HTTPException(status_code=404, detail=f"Performance data not found: {result.get('error', 'No data available')}")
+        
         return IndexPerformanceResponse(
-            message="Performance data retrieval not yet implemented",
-            performance=[],
-            start_date=start_date.isoformat(),
-            end_date=end_date.isoformat(),
-            total_records=0
+            message="Performance data retrieved successfully",
+            performance=result["performance"],
+            start_date=result["start_date"],
+            end_date=result["end_date"],
+            total_records=result["total_records"]
         )
         
     except HTTPException:
@@ -112,15 +132,20 @@ async def get_index_composition(
     try:
         logger.info("Getting index composition", date=date)
         
-        # TODO: Implement composition retrieval logic with caching
-        # This will be implemented in the services module
+        # Initialize data retrieval service
+        data_service = DataRetrievalService(db=db, cache=cache)
         
-        # Placeholder response
+        # Get composition data
+        result = await data_service.get_index_composition(date)
+        
+        if not result["success"]:
+            raise HTTPException(status_code=404, detail=f"Composition data not found: {result.get('error', 'No data available')}")
+        
         return IndexCompositionResponse(
-            message="Composition data retrieval not yet implemented",
-            composition=[],
-            date=date.isoformat(),
-            total_stocks=0
+            message="Composition data retrieved successfully",
+            composition=result["composition"],
+            date=result["date"],
+            total_stocks=result["total_stocks"]
         )
         
     except Exception as e:
@@ -147,17 +172,22 @@ async def get_composition_changes(
         
         logger.info("Getting composition changes", start_date=start_date, end_date=end_date)
         
-        # TODO: Implement composition changes retrieval logic with caching
-        # This will be implemented in the services module
+        # Initialize data retrieval service
+        data_service = DataRetrievalService(db=db, cache=cache)
         
-        # Placeholder response
+        # Get composition changes data
+        result = await data_service.get_composition_changes(start_date, end_date)
+        
+        if not result["success"]:
+            raise HTTPException(status_code=404, detail=f"Composition changes not found: {result.get('error', 'No data available')}")
+        
         return CompositionChangesResponse(
-            message="Composition changes retrieval not yet implemented",
-            changes=[],
-            start_date=start_date.isoformat(),
-            end_date=end_date.isoformat(),
-            total_changes=0,
-            summary={}
+            message="Composition changes retrieved successfully",
+            changes=result["changes"],
+            start_date=result["start_date"],
+            end_date=result["end_date"],
+            total_changes=result["total_changes"],
+            summary=result["summary"]
         )
         
     except HTTPException:
@@ -187,15 +217,23 @@ async def export_data(
             format=request.file_format
         )
         
-        # TODO: Implement data export logic
-        # This will be implemented in the services module
+        # Initialize export service
+        export_service = ExportService(db=db)
         
-        # Placeholder response
+        # Perform export
+        result = export_service.export_data(
+            start_date=request.start_date,
+            end_date=request.end_date,
+            include_performance=request.include_performance,
+            include_compositions=request.include_compositions,
+            include_changes=request.include_changes,
+        )
+        
         return ExportDataResponse(
-            message="Data export not yet implemented",
-            export_file="placeholder.xlsx",
-            file_size=0,
-            records_exported={}
+            message="Export completed successfully",
+            export_file=result["export_file"],
+            file_size=result["file_size"],
+            records_exported=result["records_exported"]
         )
         
     except Exception as e:
