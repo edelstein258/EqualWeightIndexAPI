@@ -41,62 +41,13 @@ logger = structlog.get_logger(__name__)
 
 
 class DataAcquisitionService:
-    """Service for acquiring stock market data from various sources."""
+    """Service for acquiring stock market data using Yahoo Finance."""
     
     def __init__(self):
         self.settings = get_settings()
         # Reuse database connection pattern from main app
         self.db = get_db()
         
-    def evaluate_data_sources(self):
-        """
-        Evaluate available data sources and select the best one.
-        
-        Data sources to evaluate:
-        1. Yahoo Finance (yfinance) - Free, reliable, good coverage
-        2. Alpha Vantage - Free tier with API key, professional data
-        3. IEX Cloud - Reliable, good for US stocks
-        4. Polygon - Professional grade, requires API key
-        """
-        logger.info("Evaluating data sources...")
-        
-        # Multiple data sources provide redundancy and cost optimization
-        # Yahoo Finance is primary due to free access and good reliability
-        # TODO: Implement actual source selection based on availability and quotas
-        
-        sources = {
-            "yahoo_finance": {
-                "available": True,
-                "cost": "free",
-                "reliability": "high",
-                "coverage": "global",
-                "rate_limits": "reasonable"
-            },
-            "alpha_vantage": {
-                "available": bool(self.settings.alpha_vantage_api_key),
-                "cost": "free_tier",
-                "reliability": "high",
-                "coverage": "us_focused",
-                "rate_limits": "strict"
-            },
-            "iex_cloud": {
-                "available": bool(self.settings.iex_cloud_api_key),
-                "cost": "paid",
-                "reliability": "very_high",
-                "coverage": "us_stocks",
-                "rate_limits": "generous"
-            },
-            "polygon": {
-                "available": bool(self.settings.polygon_api_key),
-                "cost": "paid",
-                "reliability": "very_high",
-                "coverage": "us_stocks",
-                "rate_limits": "generous"
-            }
-        }
-        
-        logger.info("Data source evaluation completed", sources=sources)
-        return sources
     
     async def fetch_stock_list(self) -> list:
         """
@@ -470,10 +421,7 @@ class DataAcquisitionService:
         logger.info("Starting data acquisition process")
         
         try:
-            # Evaluate data sources
-            sources = self.evaluate_data_sources()
-            
-            # Get date range
+            # Get date range for data collection
             if days_back is None:
                 days_back = self.settings.historical_days
             
@@ -482,13 +430,13 @@ class DataAcquisitionService:
             
             logger.info("Data acquisition date range", start_date=start_date, end_date=end_date)
             
-            # Fetch stock list
+            # Fetch stock list from S&P 500
             symbols = await self.fetch_stock_list()
             
-            # Update stock metadata
+            # Update stock metadata using Yahoo Finance
             await self.update_stock_metadata(symbols)
             
-            # Fetch daily data
+            # Fetch daily price and market cap data using Yahoo Finance
             await self.fetch_daily_data(symbols, start_date, end_date)
             
             logger.info("Data acquisition process completed successfully")
@@ -496,7 +444,7 @@ class DataAcquisitionService:
                 "success": True,
                 "symbols_processed": len(symbols),
                 "date_range": {"start": start_date, "end": end_date},
-                "sources_evaluated": sources
+                "data_source": "yahoo_finance"
             }
             
         except Exception as e:
@@ -509,24 +457,17 @@ async def main():
     parser = argparse.ArgumentParser(description="Stock market data acquisition")
     parser.add_argument("--days", type=int, help="Number of days back to fetch data")
     parser.add_argument("--force", action="store_true", help="Force update existing data")
-    parser.add_argument("--evaluate-only", action="store_true", help="Only evaluate data sources")
     
     args = parser.parse_args()
     
     service = DataAcquisitionService()
     
     try:
-        if args.evaluate_only:
-            sources = service.evaluate_data_sources()
-            print("Data source evaluation:")
-            for source, info in sources.items():
-                print(f"  {source}: {info}")
-        else:
-            result = await service.run_data_acquisition(
-                days_back=args.days,
-                force_update=args.force
-            )
-            print(f"Data acquisition completed: {result}")
+        result = await service.run_data_acquisition(
+            days_back=args.days,
+            force_update=args.force
+        )
+        print(f"Data acquisition completed: {result}")
             
     except Exception as e:
         logger.error("Data acquisition failed", error=str(e))
