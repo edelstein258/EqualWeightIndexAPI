@@ -9,25 +9,27 @@ import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-# Add the app directory to the Python path
+# Add the app directory to the Python path - allows import of app modules
+# when running script from scripts/ directory
 sys.path.append(str(Path(__file__).parent.parent))
 
 import structlog
 from app.core.config import get_settings
 from app.core.database import get_db
 
-# Configure logging
+# Configure logging - consistent with main app but for standalone script
+# JSON output helps with log aggregation when run from cron jobs
 structlog.configure(
     processors=[
         structlog.stdlib.filter_by_level,
         structlog.stdlib.add_logger_name,
         structlog.stdlib.add_log_level,
         structlog.stdlib.PositionalArgumentsFormatter(),
-        structlog.processors.TimeStamper(fmt="iso"),
+        structlog.processors.TimeStamper(fmt="iso"),  # Timestamp critical for batch jobs
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
         structlog.processors.UnicodeDecoder(),
-        structlog.processors.JSONRenderer()
+        structlog.processors.JSONRenderer()  # Structured output for monitoring
     ],
     context_class=dict,
     logger_factory=structlog.stdlib.LoggerFactory(),
@@ -43,6 +45,7 @@ class DataAcquisitionService:
     
     def __init__(self):
         self.settings = get_settings()
+        # Reuse database connection pattern from main app
         self.db = get_db()
         
     def evaluate_data_sources(self):
@@ -57,8 +60,9 @@ class DataAcquisitionService:
         """
         logger.info("Evaluating data sources...")
         
-        # TODO: Implement data source evaluation
-        # For now, we'll use Yahoo Finance as it's free and reliable
+        # Multiple data sources provide redundancy and cost optimization
+        # Yahoo Finance is primary due to free access and good reliability
+        # TODO: Implement actual source selection based on availability and quotas
         
         sources = {
             "yahoo_finance": {
@@ -98,12 +102,13 @@ class DataAcquisitionService:
         """
         Fetch list of top US stocks to track.
         
-        We need to get a comprehensive list of US stocks with market cap data
-        to ensure we can always find the top 100.
+        We need a comprehensive list of US stocks with market cap data
+        to ensure we can always find the top 100 by market cap.
         """
         logger.info("Fetching stock list...")
         
-        # Get S&P 500 list from Wikipedia (reliable source)
+        # Wikipedia S&P 500 list is reliable, maintained, and free
+        # Better than hardcoded lists that become stale
         try:
             import pandas as pd
             import requests
@@ -131,21 +136,9 @@ class DataAcquisitionService:
         except Exception as e:
             logger.warning("Failed to fetch S&P 500 list, using fallback", error=str(e))
             
-            # Fallback to predefined list
+            # Fallback to predefined list - limited for testing
             fallback_stocks = [
-                "AAPL", "MSFT", "GOOGL", "AMZN", "NVDA", "TSLA", "META", "BRK.B", 
-                "UNH", "JNJ", "V", "WMT", "XOM", "LLY", "JPM", "PG", "MA", "HD",
-                "CVX", "ABBV", "BAC", "KO", "PEP", "AVGO", "PFE", "TMO", "COST",
-                "MRK", "NFLX", "WFC", "CRM", "ADBE", "VZ", "ACN", "DHR", "LIN",
-                "ABT", "AMD", "TXN", "NKE", "ORCL", "PM", "NEE", "RTX", "T",
-                "UPS", "IBM", "BMY", "MS", "LOW", "HON", "MDT", "ELV", "COP",
-                "QCOM", "BLK", "UNP", "SBUX", "CAT", "DE", "INTU", "GS", "AXP",
-                "SPGI", "BKNG", "ISRG", "TJX", "AMT", "AMGN", "BA", "PLD", "MO",
-                "ADP", "ADI", "GE", "CB", "SYK", "MMC", "PYPL", "TGT", "SO",
-                "TMUS", "ZTS", "CI", "SCHW", "MDLZ", "CME", "CSX", "FIS", "ITW",
-                "DUK", "BDX", "AON", "CL", "MU", "NOC", "ICE", "PNC", "USB",
-                "EOG", "WM", "BSX", "FCX", "EMR", "EQIX", "MAR", "APD", "SHW",
-                "DXCM", "MRNA", "ZM", "DOCU", "PTON", "ROKU", "SQ", "SHOP"
+                "AAPL", "MSFT", "GOOGL", "AMZN", "NVDA", "TSLA", "META", "UNH", "JNJ", "V"
             ]
             
             logger.info("Using fallback stock list", count=len(fallback_stocks))
@@ -177,7 +170,8 @@ class DataAcquisitionService:
             failed_fetches = 0
             total_records = 0
             
-            # Process symbols in batches to avoid overwhelming Yahoo Finance
+            # Batch processing respects API rate limits and prevents timeouts
+            # 50 symbols per batch balances efficiency with reliability
             batch_size = 50
             batches = [symbols[i:i + batch_size] for i in range(0, len(symbols), batch_size)]
             
@@ -189,15 +183,18 @@ class DataAcquisitionService:
                     # Create ticker objects
                     tickers = yf.Tickers(' '.join(batch))
                     
-                    # Download historical data
+                    # Download historical data with optimized parameters
                     hist_data = tickers.download(
                         start=start_date.strftime('%Y-%m-%d'),
-                        end=(end_date + timedelta(days=1)).strftime('%Y-%m-%d'),
-                        group_by='ticker',
-                        auto_adjust=True,
-                        prepost=True,
-                        threads=True,
-                        progress=False
+                        end=(end_date + timedelta(days=1)).strftime('%Y-%m-%d'),  # +1 day for inclusive end
+                        group_by='ticker',  # Group by symbol for easier processing
+                        auto_adjust=True,   # Use adjusted prices for accuracy
+                        prepost=False,      # Only regular trading hours
+                        threads=True,       # Parallel downloads for speed
+                        progress=False,     # Suppress progress bars for clean logs
+                        actions=False,      # Skip dividend/split data
+                        keepna=False,       # Remove NaN values
+                        proxy=None          # No proxy needed
                     )
                     
                     if hist_data.empty:
@@ -232,15 +229,15 @@ class DataAcquisitionService:
                                 if pd.isna(row['Close']) or row['Close'] <= 0:
                                     continue
                                 
-                                # Calculate market cap
+                                # Calculate market cap - critical for index ranking
                                 market_cap = None
                                 if shares_outstanding and shares_outstanding > 0:
                                     market_cap = float(row['Close']) * shares_outstanding
                                 else:
-                                    # Estimate market cap using volume * price as proxy
-                                    # This is not accurate but better than nothing
+                                    # Fallback estimation when shares data unavailable
+                                    # Volume-based estimation is imprecise but maintains data completeness
                                     if not pd.isna(row['Volume']) and row['Volume'] > 0:
-                                        # Very rough estimate - assume daily volume is 1% of shares
+                                        # Rough heuristic: daily volume ≈ 1% of total shares
                                         est_shares = row['Volume'] * 100
                                         market_cap = float(row['Close']) * est_shares
                                 
@@ -275,14 +272,16 @@ class DataAcquisitionService:
                             logger.error("Failed to process symbol", symbol=symbol, error=str(e))
                             failed_fetches += 1
                         
-                        # Small delay to be respectful to Yahoo Finance
+                        # Rate limiting to respect Yahoo Finance's service
+                        # Prevents IP blocking and ensures sustainable data access
                         await asyncio.sleep(0.1)
                     
                 except Exception as e:
                     logger.error("Failed to fetch batch", batch_num=batch_num, error=str(e))
                     failed_fetches += len(batch)
                 
-                # Delay between batches
+                # Longer delay between batches for additional rate limiting
+                # Conservative approach to maintain access to free API
                 if batch_num < len(batches):
                     await asyncio.sleep(2)
             
@@ -386,61 +385,62 @@ class DataAcquisitionService:
             if metadata_records:
                 df = pd.DataFrame(metadata_records)
                 
-                # Handle upsert logic (insert or update)
-                try:
-                    # First, try to insert new records
-                    inserted = self.db.bulk_insert_df('stocks', df, if_exists='append')
-                    logger.info(f"Inserted {inserted} new stock metadata records")
-                    
-                except Exception as e:
-                    # If insert fails (likely due to duplicates), update existing records
-                    logger.info("Some stocks already exist, updating existing records")
-                    
-                    for record in metadata_records:
+                # Manual upsert logic because DuckDB lacks UPSERT/ON CONFLICT
+                # Try insert first, fall back to update on constraint violation
+                successful_inserts = 0
+                successful_updates = 0
+                
+                for record in metadata_records:
+                    try:
+                        # Optimistic insert - most common case for new data
+                        simple_insert = """
+                        INSERT INTO stocks (symbol, company_name, sector, industry, market_cap, country)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """
+                        
+                        self.db.execute_query(
+                            simple_insert,
+                            [
+                                record['symbol'], record['company_name'], 
+                                record['sector'], record['industry'],
+                                record['market_cap'], record['country']
+                            ]
+                        )
+                        successful_inserts += 1
+                        
+                    except Exception as insert_error:
+                        # Insert failed, likely due to duplicate key - try update instead
+                        # This pattern handles both new records and metadata refreshes
                         try:
-                            # Update existing record
                             update_query = """
                             UPDATE stocks 
                             SET company_name = ?, sector = ?, industry = ?, 
-                                market_cap = ?, country = ?, updated_at = CURRENT_TIMESTAMP
+                                market_cap = ?, country = ?, updated_at = NOW()
                             WHERE symbol = ?
                             """
                             
                             self.db.execute_query(
                                 update_query, 
-                                {
-                                    'company_name': record['company_name'],
-                                    'sector': record['sector'],
-                                    'industry': record['industry'],
-                                    'market_cap': record['market_cap'],
-                                    'country': record['country'],
-                                    'symbol': record['symbol']
-                                }
+                                [
+                                    record['company_name'],
+                                    record['sector'],
+                                    record['industry'],
+                                    record['market_cap'],
+                                    record['country'],
+                                    record['symbol']
+                                ]
                             )
+                            successful_updates += 1
                             
                         except Exception as update_error:
-                            # If update fails, try insert
-                            try:
-                                insert_query = """
-                                INSERT INTO stocks (symbol, company_name, sector, industry, market_cap, country)
-                                VALUES (?, ?, ?, ?, ?, ?)
-                                """
-                                
-                                self.db.execute_query(
-                                    insert_query,
-                                    [
-                                        record['symbol'], record['company_name'], 
-                                        record['sector'], record['industry'],
-                                        record['market_cap'], record['country']
-                                    ]
-                                )
-                                
-                            except Exception as insert_error:
-                                logger.error(
-                                    "Failed to insert/update stock metadata", 
-                                    symbol=record['symbol'], 
-                                    error=str(insert_error)
-                                )
+                            logger.error(
+                                "Failed to insert/update stock metadata", 
+                                symbol=record['symbol'], 
+                                insert_error=str(insert_error),
+                                update_error=str(update_error)
+                            )
+                
+                logger.info(f"Stock metadata processing: {successful_inserts} inserted, {successful_updates} updated")
             
             logger.info(
                 "Stock metadata update completed",
