@@ -54,7 +54,7 @@ class IndexConstructionService:
         changes_detected = 0
         
         # Get all business days in the range
-        business_days = pd.bdate_range(start=start_date, end=end_date).date
+        business_days = [d.date() for d in pd.bdate_range(start=start_date, end=end_date)]
         
         previous_composition = None
         previous_index_value = None

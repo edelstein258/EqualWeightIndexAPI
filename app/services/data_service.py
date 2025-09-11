@@ -16,12 +16,12 @@ logger = structlog.get_logger(__name__)
 
 class DataRetrievalService:
     """Service for retrieving index data with caching support."""
-    
+
     def __init__(self, db: DatabaseManager = None, cache: CacheManager = None):
         self.settings = get_settings()
         self.db = db or get_db()
         self.cache = cache or get_cache()
-    
+
     async def get_index_performance(
         self, 
         start_date: date, 
@@ -97,7 +97,7 @@ class DataRetrievalService:
                 "end_date": end_date.isoformat(),
                 "total_records": 0
             }
-    
+
     async def get_index_composition(self, target_date: date) -> Dict:
         """
         Get index composition for a specific date with caching.
@@ -167,7 +167,7 @@ class DataRetrievalService:
                 "date": target_date.isoformat(),
                 "total_stocks": 0
             }
-    
+
     async def get_composition_changes(
         self, 
         start_date: date, 
@@ -249,7 +249,7 @@ class DataRetrievalService:
                 "end_date": end_date.isoformat(),
                 "total_changes": 0
             }
-    
+
     def _calculate_performance_analytics(self, performance_data: List[Dict]) -> Dict:
         """Calculate additional performance analytics."""
         if not performance_data:
@@ -289,7 +289,7 @@ class DataRetrievalService:
         except Exception as e:
             logger.error("Failed to calculate performance analytics", error=str(e))
             return {}
-    
+
     def _calculate_composition_analytics(self, composition_data: List[Dict]) -> Dict:
         """Calculate composition analytics like sector allocation."""
         if not composition_data:
@@ -326,7 +326,7 @@ class DataRetrievalService:
         except Exception as e:
             logger.error("Failed to calculate composition analytics", error=str(e))
             return {}
-    
+
     def _calculate_changes_analytics(self, changes_data: List[Dict]) -> Dict:
         """Calculate analytics for composition changes."""
         if not changes_data:
@@ -359,7 +359,7 @@ class DataRetrievalService:
         except Exception as e:
             logger.error("Failed to calculate changes analytics", error=str(e))
             return {}
-    
+
     def _create_changes_summary(self, changes_data: List[Dict]) -> Dict:
         """Create a summary of composition changes by date."""
         if not changes_data:
@@ -388,7 +388,7 @@ class DataRetrievalService:
         except Exception as e:
             logger.error("Failed to create changes summary", error=str(e))
             return {}
-    
+
     async def get_latest_performance(self) -> Optional[Dict]:
         """Get the most recent performance record."""
         try:
@@ -403,7 +403,7 @@ class DataRetrievalService:
         except Exception as e:
             logger.error("Failed to get latest performance", error=str(e))
             return None
-    
+
     async def get_performance_summary(self) -> Dict:
         """Get a summary of index performance metrics."""
         try:

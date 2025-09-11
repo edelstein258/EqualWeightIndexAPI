@@ -18,6 +18,8 @@ class CacheManager:
     
     def __init__(self):
         self.settings = get_settings()
+        # Lazy initialization pattern - only create Redis connection when actually needed
+        # to avoid startup failures if Redis is temporarily unavailable
         self._redis: Optional[redis.Redis] = None
         
     def get_redis(self) -> redis.Redis:
@@ -25,35 +27,47 @@ class CacheManager:
         if self._redis is None:
             try:
                 self._redis = redis.Redis(**self.settings.redis_connection_kwargs)
-                # Test connection
+                # Ping to verify connection before returning - fail fast if Redis is down
+                # rather than encountering errors later during actual cache operations
                 self._redis.ping()
                 logger.info("Connected to Redis successfully")
             except Exception as e:
                 logger.error(f"Failed to connect to Redis: {e}")
+                # Re-raise to let caller handle the failure appropriately
+                # (e.g., main.py fallback to in-memory cache)
                 raise
         return self._redis
     
     def _serialize_value(self, value: Any) -> str:
         """Serialize value for Redis storage."""
+        # Redis only stores strings, so we need to serialize Python objects
+        # JSON for complex objects (dicts/lists) to preserve structure
         if isinstance(value, (dict, list)):
+            # default=str handles non-JSON serializable objects like Decimals
+            # ensure_ascii=False preserves Unicode characters properly
             return json.dumps(value, default=str, ensure_ascii=False)
+        # ISO format for dates ensures consistent parsing across timezones
         elif isinstance(value, (datetime, timedelta)):
             return value.isoformat()
         else:
+            # Fallback to string for primitives (int, float, str, bool)
             return str(value)
     
     def _deserialize_value(self, value: str, value_type: Optional[str] = None) -> Any:
         """Deserialize value from Redis storage."""
         if not value:
             return None
-            
+        
+        # Heuristic-based deserialization - try to restore original Python types
+        # without requiring explicit type metadata (keeps cache keys simple)
         if value_type == 'json' or (value.startswith('{') or value.startswith('[')):
             try:
                 return json.loads(value)
             except json.JSONDecodeError:
+                # If JSON parsing fails, return as string rather than crashing
                 return value
         
-        # Try to parse as number
+        # Attempt numeric conversion first since it's most common for financial data
         try:
             if '.' in value:
                 return float(value)
@@ -62,24 +76,28 @@ class CacheManager:
         except ValueError:
             pass
         
-        # Try to parse as datetime
+        # Try datetime parsing for ISO format strings
         try:
             return datetime.fromisoformat(value)
         except ValueError:
             pass
         
+        # When all else fails, return as string - better than crashing
         return value
     
     def set(self, key: str, value: Any, ttl: Optional[int] = None) -> bool:
         """Set a value in cache with optional TTL."""
         try:
             redis_client = self.get_redis()
+            # Apply consistent key prefixing to avoid conflicts with other apps using same Redis
             cache_key = self.settings.get_cache_key(key)
             serialized_value = self._serialize_value(value)
             
+            # Default TTL from settings ensures we don't cache indefinitely and cause memory issues
             if ttl is None:
                 ttl = self.settings.cache_ttl
             
+            # Use setex (set with expiry) rather than separate set + expire to avoid race conditions
             result = redis_client.setex(cache_key, ttl, serialized_value)
             logger.debug(f"Cached key: {cache_key} with TTL: {ttl}")
             return result
@@ -96,13 +114,17 @@ class CacheManager:
             
             cached_value = redis_client.get(cache_key)
             if cached_value is None:
+                # Cache miss is expected behavior, not an error - log at debug level
                 logger.debug(f"Cache miss for key: {cache_key}")
                 return default
             
             logger.debug(f"Cache hit for key: {cache_key}")
+            # Redis returns bytes, need to decode to string before deserializing
             return self._deserialize_value(cached_value.decode('utf-8'))
             
         except Exception as e:
+            # Cache failures should not break the application - return default and log error
+            # This allows the app to continue functioning even if Redis goes down
             logger.error(f"Failed to get cache key {key}: {e}")
             return default
     
@@ -164,8 +186,11 @@ class CacheManager:
             redis_client = self.get_redis()
             cache_pattern = self.settings.get_cache_key(pattern)
             
+            # WARNING: keys() command scans entire Redis keyspace - can be slow on large datasets
+            # but necessary for pattern-based invalidation after index rebuilds
             keys = redis_client.keys(cache_pattern)
             if keys:
+                # Batch delete all matching keys in single command for efficiency
                 result = redis_client.delete(*keys)
                 logger.info(f"Deleted {result} keys matching pattern: {cache_pattern}")
                 return result
@@ -214,9 +239,11 @@ def cached(ttl: Optional[int] = None, key_prefix: Optional[str] = None):
         def wrapper(*args, **kwargs):
             cache = get_cache()
             
-            # Generate cache key from function name and arguments
+            # Build deterministic cache key from function signature
+            # Include all args/kwargs so different calls get different cache entries
             key_parts = [key_prefix or func.__name__]
             key_parts.extend([str(arg) for arg in args])
+            # Sort kwargs for consistent key generation regardless of parameter order
             key_parts.extend([f"{k}:{v}" for k, v in sorted(kwargs.items())])
             cache_key = ":".join(key_parts)
             
@@ -242,7 +269,8 @@ def invalidate_cache(pattern: str):
     return cache.delete_pattern(pattern)
 
 
-# Global cache manager instance
+# Global cache manager instance - singleton pattern ensures consistent Redis connection
+# across the entire application without connection pooling overhead
 cache_manager = CacheManager()
 
 
@@ -254,7 +282,8 @@ def get_cache() -> CacheManager:
 # Specific cache key generators for the application
 class CacheKeys:
     """Cache key constants and generators."""
-    
+    # Centralized key naming prevents cache key collisions and makes invalidation easier
+    # These constants ensure consistent naming across the application
     INDEX_PERFORMANCE = "index_performance"
     INDEX_COMPOSITION = "index_composition"
     COMPOSITION_CHANGES = "composition_changes"
@@ -280,6 +309,8 @@ class CacheKeys:
     def invalidate_date_range(start_date: str, end_date: str):
         """Invalidate all caches for a date range."""
         cache = get_cache()
+        # When index data is rebuilt, we need to invalidate all dependent cached results
+        # Pattern matching ensures we catch date ranges that might overlap with the rebuild
         patterns = [
             f"{CacheKeys.INDEX_PERFORMANCE}:*{start_date}*",
             f"{CacheKeys.INDEX_PERFORMANCE}:*{end_date}*",
@@ -289,6 +320,7 @@ class CacheKeys:
             f"{CacheKeys.COMPOSITION_CHANGES}:*{end_date}*",
         ]
         
+        # Batch invalidation is more efficient than individual deletes
         total_deleted = 0
         for pattern in patterns:
             total_deleted += cache.delete_pattern(pattern)
