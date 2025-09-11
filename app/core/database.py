@@ -20,20 +20,24 @@ class DatabaseManager:
     
     def __init__(self):
         self.settings = get_settings()
+        # Single connection pattern - DuckDB is embedded and thread-safe for reads
+        # Multiple connections would create file locking issues
         self._connection: Optional[duckdb.DuckDBPyConnection] = None
+        # Track schema initialization to avoid repeated setup
         self._initialized = False
     
     def get_connection(self) -> duckdb.DuckDBPyConnection:
         """Get or create a DuckDB connection."""
         if self._connection is None:
             db_path = self.settings.database_path
-            # Ensure the data directory exists
+            # Create data directory if it doesn't exist - prevents startup failures
             db_path.parent.mkdir(parents=True, exist_ok=True)
             
             logger.info(f"Connecting to DuckDB at: {db_path}")
+            # DuckDB creates the file if it doesn't exist
             self._connection = duckdb.connect(str(db_path))
             
-            # Configure DuckDB for better performance
+            # Apply performance optimizations on first connection
             self._configure_connection()
         
         return self._connection
@@ -41,19 +45,22 @@ class DatabaseManager:
     def _configure_connection(self):
         """Configure DuckDB connection for optimal performance."""
         if self._connection:
-            # Set memory limit (adjust based on available RAM)
+            # 2GB memory limit balances performance with system stability
+            # DuckDB can use more but this prevents OOM issues
             self._connection.execute("SET memory_limit = '2GB'")
             
-            # Enable parallel processing
+            # Use 4 threads for parallel query processing - good balance for most systems
+            # More threads don't always help due to coordination overhead
             self._connection.execute("SET threads = 4")
             
-            # Optimize for analytical workloads
+            # ASC order default optimizes for time-series queries (most common pattern)
             self._connection.execute("SET default_order = 'ASC'")
             
             logger.info("DuckDB connection configured for optimal performance")
     
     def initialize_schema(self):
         """Initialize the database schema if not already done."""
+        # Idempotent operation - safe to call multiple times
         if self._initialized:
             return
         
@@ -68,7 +75,8 @@ class DatabaseManager:
             with open(schema_path, 'r', encoding='utf-8') as f:
                 schema_sql = f.read()
             
-            # Execute schema in parts to handle multiple statements
+            # Split on semicolons to handle multiple DDL statements
+            # SQL files often contain CREATE TABLE, CREATE INDEX, etc. in sequence
             statements = [stmt.strip() for stmt in schema_sql.split(';') if stmt.strip()]
             
             for statement in statements:
@@ -77,6 +85,7 @@ class DatabaseManager:
                         conn.execute(statement)
                         logger.debug(f"Executed schema statement: {statement[:50]}...")
                     except Exception as e:
+                        # Expected for CREATE IF NOT EXISTS statements on restart
                         logger.warning(f"Schema statement failed (may be expected): {e}")
             
             self._initialized = True
@@ -89,6 +98,8 @@ class DatabaseManager:
     @contextmanager
     def get_cursor(self):
         """Get a database cursor context manager."""
+        # Context manager ensures proper cursor cleanup even on exceptions
+        # Prevents cursor leaks that could cause connection issues
         conn = self.get_connection()
         cursor = conn.cursor()
         try:
@@ -100,15 +111,16 @@ class DatabaseManager:
         """Execute a query and return results as list of dictionaries."""
         conn = self.get_connection()
         try:
+            # Parameterized queries prevent SQL injection attacks
             if params:
                 result = conn.execute(query, params).fetchall()
             else:
                 result = conn.execute(query).fetchall()
             
-            # Get column names
+            # Extract column names from cursor description for dictionary keys
             columns = [desc[0] for desc in conn.description] if conn.description else []
             
-            # Convert to list of dictionaries
+            # Convert to dictionaries for easier JSON serialization in API responses
             return [dict(zip(columns, row)) for row in result]
             
         except Exception as e:
@@ -122,6 +134,8 @@ class DatabaseManager:
         """Execute a query and return results as pandas DataFrame."""
         conn = self.get_connection()
         try:
+            # Direct DataFrame conversion leverages DuckDB's zero-copy integration with pandas
+            # Much faster than converting through dictionaries for analytical operations
             if params:
                 return conn.execute(query, params).df()
             else:
@@ -139,13 +153,15 @@ class DatabaseManager:
         conn = self.get_connection()
         try:
             if isinstance(data, pd.DataFrame):
-                # Use DuckDB's efficient DataFrame insertion
+                # DuckDB can directly query pandas DataFrames for massive performance gains
+                # Avoids row-by-row insertion which is orders of magnitude slower
                 conn.register('temp_data', data)
-                # Extract table name from INSERT statement
+                # Parse table name from INSERT query - brittle but works for our use case
                 table_name = query.split('INTO')[1].split('(')[0].strip()
                 result = conn.execute(f"INSERT INTO {table_name} SELECT * FROM temp_data")
                 conn.unregister('temp_data')
             else:
+                # Fallback to traditional executemany for tuple data
                 result = conn.executemany(query, data)
             
             return result.rowcount if hasattr(result, 'rowcount') else len(data)
@@ -159,18 +175,21 @@ class DatabaseManager:
         """Bulk insert DataFrame into table using DuckDB's efficient methods."""
         conn = self.get_connection()
         try:
-            # Register DataFrame as temporary view
+            # Register DataFrame as temporary view - DuckDB's zero-copy integration
+            # Allows SQL queries directly on pandas data without serialization
             conn.register('bulk_data', df)
             
+            # Handle different insertion modes
             if if_exists == 'replace':
+                # Truncate table first - faster than DROP/CREATE
                 conn.execute(f"DELETE FROM {table_name}")
             elif if_exists == 'fail':
-                # Check if table has data
+                # Fail-safe mode prevents accidental data overwrites
                 count = conn.execute(f"SELECT COUNT(*) FROM {table_name}").fetchone()[0]
                 if count > 0:
                     raise ValueError(f"Table {table_name} already contains data")
             
-            # Insert data
+            # Bulk insert via SELECT - much faster than row-by-row insertion
             result = conn.execute(f"INSERT INTO {table_name} SELECT * FROM bulk_data")
             conn.unregister('bulk_data')
             
@@ -197,6 +216,8 @@ class DatabaseManager:
     
     def table_exists(self, table_name: str) -> bool:
         """Check if a table exists."""
+        # Use INFORMATION_SCHEMA for standard SQL compatibility
+        # More reliable than SHOW TABLES which varies between databases
         query = """
         SELECT COUNT(*) as count 
         FROM information_schema.tables 
@@ -206,6 +227,7 @@ class DatabaseManager:
             result = self.execute_query(query, {'table_name': table_name})
             return result[0]['count'] > 0
         except:
+            # Broad exception handling - any error means table doesn't exist or isn't accessible
             return False
     
     def close(self):
@@ -216,12 +238,15 @@ class DatabaseManager:
             logger.info("Database connection closed")
 
 
-# Global database manager instance
+# Global database manager instance - singleton pattern for connection management
+# DuckDB's file-based nature requires careful connection management to avoid locks
 db_manager = DatabaseManager()
 
 
 def get_db() -> DatabaseManager:
     """Dependency to get database manager instance."""
+    # Lazy schema initialization ensures database is ready before use
+    # Critical for FastAPI dependency injection pattern
     if not db_manager._initialized:
         db_manager.initialize_schema()
     return db_manager
@@ -234,7 +259,8 @@ async def get_db_async():
     try:
         yield db
     finally:
-        # DuckDB connections are lightweight, so we don't need to close them
+        # DuckDB connections are lightweight and thread-safe
+        # No need to close/cleanup like traditional connection pools
         pass
 
 
@@ -250,10 +276,11 @@ async def check_database_health() -> Dict[str, Any]:
     """Check database health and connectivity."""
     try:
         db = get_db()
-        # Test basic query
+        # Simple query to verify connection and basic functionality
         result = db.execute_query("SELECT 1 as test")
         
-        # Get table counts
+        # Check all core tables used by the application
+        # Provides insight into data availability for troubleshooting
         tables = ['stocks', 'daily_stock_data', 'index_compositions', 'index_performance', 'composition_changes']
         table_info = {}
         
@@ -262,6 +289,7 @@ async def check_database_health() -> Dict[str, Any]:
                 info = db.get_table_info(table)
                 table_info[table] = info['row_count']
             except Exception as e:
+                # Individual table failures shouldn't crash health check
                 table_info[table] = f"Error: {str(e)}"
         
         return {
