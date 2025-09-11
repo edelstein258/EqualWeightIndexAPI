@@ -21,6 +21,8 @@ class IndexConstructionService:
     
     def __init__(self, db: DatabaseManager = None, cache: CacheManager = None):
         self.settings = get_settings()
+        # Dependency injection allows for testing with mock dependencies
+        # Default to production instances if not provided
         self.db = db or get_db()
         self.cache = cache or get_cache()
         
@@ -53,9 +55,11 @@ class IndexConstructionService:
         performance_records_created = 0
         changes_detected = 0
         
-        # Get all business days in the range
+        # Use pandas business days to exclude weekends and holidays
+        # Financial markets are closed on these days, so no index calculation needed
         business_days = [d.date() for d in pd.bdate_range(start=start_date, end=end_date)]
         
+        # Track state between dates for performance calculation and change detection
         previous_composition = None
         previous_index_value = None
         
@@ -63,10 +67,11 @@ class IndexConstructionService:
             try:
                 logger.info("Processing date", date=current_date)
                 
-                # Check if we already have data for this date (unless force rebuild)
+                # Skip existing data unless explicitly rebuilding to avoid duplicate work
+                # Critical for incremental updates and data consistency
                 if not force_rebuild and self._index_data_exists(current_date):
                     logger.info("Index data already exists, skipping", date=current_date)
-                    # Load existing data for continuity
+                    # Load existing data to maintain continuity for next day's calculations
                     existing_composition = self._load_existing_composition(current_date)
                     existing_performance = self._load_existing_performance(current_date)
                     
@@ -78,7 +83,7 @@ class IndexConstructionService:
                     dates_processed.append(current_date.isoformat())
                     continue
                 
-                # Build composition for the current date
+                # Core business logic: build daily composition from market cap rankings
                 composition_result = await self._build_composition_for_date(current_date)
                 if not composition_result['success']:
                     logger.warning("Failed to build composition", date=current_date)
@@ -87,14 +92,15 @@ class IndexConstructionService:
                 current_composition = composition_result['composition']
                 compositions_created += 1
                 
-                # Detect composition changes
+                # Track composition changes for rebalancing analysis
+                # Essential for understanding index turnover and transaction costs
                 if previous_composition is not None:
                     changes = self._detect_composition_changes(
                         previous_composition, current_composition, current_date
                     )
                     changes_detected += len(changes)
                     
-                    # Store composition changes
+                    # Persist changes for historical analysis and reporting
                     if changes:
                         self._store_composition_changes(changes)
                 
@@ -151,9 +157,11 @@ class IndexConstructionService:
         logger.info("Building composition", date=target_date)
         
         try:
-            # Get top stocks by market cap for the date
+            # Rank stocks by market cap - the core methodology for equal-weight index
+            # Market cap ranking ensures we're selecting the largest, most liquid companies
             top_stocks = self._get_top_stocks_for_date(target_date)
             
+            # Data quality check - need sufficient stocks to maintain index integrity
             if len(top_stocks) < self.settings.top_stocks_count:
                 logger.warning(
                     "Insufficient stocks available",
@@ -163,13 +171,15 @@ class IndexConstructionService:
                 )
                 return {"success": False, "error": "Insufficient stock data"}
             
-            # Take exactly the top N stocks
+            # Select exactly top N to maintain consistent index composition size
             selected_stocks = top_stocks.head(self.settings.top_stocks_count)
             
-            # Calculate total index value (equal notional amounts)
+            # Total notional value determines the scale of the index
+            # Maintains continuity with previous day's closing value
             total_index_value = self._calculate_total_index_value(target_date)
             
-            # Calculate equal weights and shares
+            # Equal weighting is the key differentiator from market-cap weighted indices
+            # Each stock gets exactly 1/N weight regardless of market cap
             equal_weight = Decimal('1.0') / Decimal(str(self.settings.top_stocks_count))
             equal_notional_value = total_index_value / self.settings.top_stocks_count
             
@@ -181,18 +191,20 @@ class IndexConstructionService:
                 market_cap = Decimal(str(row['market_cap']))
                 rank = idx + 1  # 1-based ranking
                 
-                # Calculate shares needed for equal notional value
+                # Calculate fractional shares needed to achieve equal dollar weighting
+                # This is the core equal-weight calculation: same $ amount ÷ stock price
                 shares_in_index = equal_notional_value / price
                 
+                # Store complete composition record for analysis and rebalancing
                 composition_record = {
                     'date': target_date,
                     'symbol': symbol,
-                    'rank_by_market_cap': rank,
-                    'market_cap': market_cap,
-                    'weight': equal_weight,
-                    'price': price,
-                    'shares_in_index': shares_in_index,
-                    'notional_value': equal_notional_value
+                    'rank_by_market_cap': rank,     # Ranking used for selection
+                    'market_cap': market_cap,       # Size metric for analysis
+                    'weight': equal_weight,         # Equal weight (1/N)
+                    'price': price,                 # Price used for calculation
+                    'shares_in_index': shares_in_index,  # Fractional shares held
+                    'notional_value': equal_notional_value  # Dollar amount per stock
                 }
                 
                 composition_records.append(composition_record)
