@@ -136,7 +136,14 @@ class IndexConstructionService:
     
     async def _build_composition_for_date(self, target_date: date) -> Dict:
         """
-        Build the equal-weighted composition for a specific date.
+        Build the equal-weighted index composition for a specific date.
+        
+        METHODOLOGY:
+        1. Get ALL available stocks with market cap and price data for the date
+        2. Rank by market cap (largest to smallest) 
+        3. Select TOP 100 stocks by market cap
+        4. Assign equal weight (1/100 = 1%) to each stock
+        5. Calculate shares needed for equal dollar weighting
         
         Args:
             target_date: Date to build composition for
@@ -219,13 +226,19 @@ class IndexConstructionService:
     
     def _get_top_stocks_for_date(self, target_date: date) -> pd.DataFrame:
         """
-        Get top stocks by market cap for a specific date using date-wise stocks metadata.
+        Get top stocks by market cap for equal-weight index composition.
+        
+        SELECTION CRITERIA:
+        1. Must have market cap > 0 (valid market cap data)
+        2. Must have close price > 0 (valid price data) 
+        3. Must have S&P 500 rank (be in S&P 500 universe)
+        4. Sorted by market cap descending (largest first)
         
         Args:
             target_date: Date to get stocks for
             
         Returns:
-            DataFrame with stock data sorted by market cap (includes daily price data)
+            DataFrame with stock data sorted by market cap descending
         """
         # Get more stocks than needed in case some are filtered out
         limit = self.settings.top_stocks_count * 2
@@ -302,11 +315,16 @@ class IndexConstructionService:
         current_date: date
     ) -> Dict:
         """
-        Calculate equal-weighted index performance by averaging individual stock returns.
-        For equal-weight indices, daily return = AVG((current_price / prev_price) - 1) * 100
+        Calculate equal-weighted index performance using individual stock returns.
+        
+        METHODOLOGY:
+        1. Get top 100 stocks by market cap from composition
+        2. Calculate individual stock return: (current_price / prev_price) - 1
+        3. Daily index return = Average of all 100 individual stock returns
+        4. Equal weighting means each stock contributes 1/100 = 1% to the index
         
         Args:
-            composition: Current index composition
+            composition: Current index composition (top 100 by market cap)
             current_date: Date of performance calculation
             
         Returns:
