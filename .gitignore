@@ -131,6 +131,9 @@ dmypy.json
 # Project specific
 data/*.db
 data/*.duckdb
+app/data/*.db
+app/data/*.duckdb
+app/data/*.duckdb.wal
 *.xlsx
 *.xls
 exports/
