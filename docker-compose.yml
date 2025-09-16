@@ -7,7 +7,7 @@ services:
     environment:
       - DATABASE_URL=duckdb:///app/data/stock_index.duckdb
       - REDIS_URL=redis://redis:6379/0
-      - TOP_STOCKS_COUNT=5
+      - TOP_STOCKS_COUNT=100
     volumes:
       - ./data:/app/data
       - ./app:/app/app
