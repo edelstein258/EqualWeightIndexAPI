@@ -177,7 +177,7 @@ class IndexConstructionService:
                 symbol = row['symbol']
                 price = Decimal(str(row['close_price']))
                 market_cap = Decimal(str(row['market_cap']))
-                rank = int(row['sp500_rank'])  # Use the actual S&P 500 rank from metadata
+                rank = idx + 1  # Rank by market cap ordering (1-based)
                 
                 # Calculate fractional shares needed to achieve equal dollar weighting
                 # This is the core equal-weight calculation: same $ amount ÷ stock price
