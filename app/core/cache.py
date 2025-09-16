@@ -32,7 +32,7 @@ class CacheManager:
                 self._redis.ping()
                 logger.info("Connected to Redis successfully")
             except Exception as e:
-                logger.error(f"Failed to connect to Redis: {e}")
+                logger.error("Failed to connect to Redis: %s", e)
                 # Re-raise to let caller handle the failure appropriately
                 # (e.g., main.py fallback to in-memory cache)
                 raise
@@ -99,11 +99,11 @@ class CacheManager:
             
             # Use setex (set with expiry) rather than separate set + expire to avoid race conditions
             result = redis_client.setex(cache_key, ttl, serialized_value)
-            logger.debug(f"Cached key: {cache_key} with TTL: {ttl}")
+            logger.debug("Cached key: %s with TTL: %s", cache_key, ttl)
             return result
             
         except Exception as e:
-            logger.error(f"Failed to set cache key {key}: {e}")
+            logger.error("Failed to set cache key %s: %s", key, e)
             return False
     
     def get(self, key: str, default: Any = None) -> Any:
@@ -115,17 +115,17 @@ class CacheManager:
             cached_value = redis_client.get(cache_key)
             if cached_value is None:
                 # Cache miss is expected behavior, not an error - log at debug level
-                logger.debug(f"Cache miss for key: {cache_key}")
+                logger.debug("Cache miss for key: %s", cache_key)
                 return default
             
-            logger.debug(f"Cache hit for key: {cache_key}")
+            logger.debug("Cache hit for key: %s", cache_key)
             # Redis returns bytes, need to decode to string before deserializing
             return self._deserialize_value(cached_value.decode('utf-8'))
             
         except Exception as e:
             # Cache failures should not break the application - return default and log error
             # This allows the app to continue functioning even if Redis goes down
-            logger.error(f"Failed to get cache key {key}: {e}")
+            logger.error("Failed to get cache key %s: %s", key, e)
             return default
     
     def delete(self, key: str) -> bool:
@@ -135,11 +135,11 @@ class CacheManager:
             cache_key = self.settings.get_cache_key(key)
             
             result = redis_client.delete(cache_key)
-            logger.debug(f"Deleted cache key: {cache_key}")
+            logger.debug("Deleted cache key: %s", cache_key)
             return bool(result)
             
         except Exception as e:
-            logger.error(f"Failed to delete cache key {key}: {e}")
+            logger.error("Failed to delete cache key %s: %s", key, e)
             return False
     
     def exists(self, key: str) -> bool:
@@ -151,7 +151,7 @@ class CacheManager:
             return bool(redis_client.exists(cache_key))
             
         except Exception as e:
-            logger.error(f"Failed to check cache key existence {key}: {e}")
+            logger.error("Failed to check cache key existence %s: %s", key, e)
             return False
     
     def get_ttl(self, key: str) -> int:
@@ -163,7 +163,7 @@ class CacheManager:
             return redis_client.ttl(cache_key)
             
         except Exception as e:
-            logger.error(f"Failed to get TTL for cache key {key}: {e}")
+            logger.error("Failed to get TTL for cache key %s: %s", key, e)
             return -1
     
     def extend_ttl(self, key: str, ttl: int) -> bool:
@@ -173,11 +173,11 @@ class CacheManager:
             cache_key = self.settings.get_cache_key(key)
             
             result = redis_client.expire(cache_key, ttl)
-            logger.debug(f"Extended TTL for cache key: {cache_key} to {ttl}")
+            logger.debug("Extended TTL for cache key: %s to %s", cache_key, ttl)
             return bool(result)
             
         except Exception as e:
-            logger.error(f"Failed to extend TTL for cache key {key}: {e}")
+            logger.error("Failed to extend TTL for cache key %s: %s", key, e)
             return False
     
     def delete_pattern(self, pattern: str) -> int:
@@ -192,12 +192,12 @@ class CacheManager:
             if keys:
                 # Batch delete all matching keys in single command for efficiency
                 result = redis_client.delete(*keys)
-                logger.info(f"Deleted {result} keys matching pattern: {cache_pattern}")
+                logger.info("Deleted %s keys matching pattern: %s", result, cache_pattern)
                 return result
             return 0
             
         except Exception as e:
-            logger.error(f"Failed to delete keys with pattern {pattern}: {e}")
+            logger.error("Failed to delete keys with pattern %s: %s", pattern, e)
             return 0
     
     def flush_all(self) -> bool:
@@ -209,7 +209,7 @@ class CacheManager:
             return True
             
         except Exception as e:
-            logger.error(f"Failed to flush Redis database: {e}")
+            logger.error("Failed to flush Redis database: %s", e)
             return False
     
     def get_stats(self) -> Dict[str, Any]:
@@ -228,7 +228,7 @@ class CacheManager:
             }
             
         except Exception as e:
-            logger.error(f"Failed to get Redis stats: {e}")
+            logger.error("Failed to get Redis stats: %s", e)
             return {}
 
 
@@ -250,13 +250,13 @@ def cached(ttl: Optional[int] = None, key_prefix: Optional[str] = None):
             # Try to get from cache
             cached_result = cache.get(cache_key)
             if cached_result is not None:
-                logger.debug(f"Cache hit for function: {func.__name__}")
+                logger.debug("Cache hit for function: %s", func.__name__)
                 return cached_result
             
             # Execute function and cache result
             result = func(*args, **kwargs)
             cache.set(cache_key, result, ttl)
-            logger.debug(f"Cached result for function: {func.__name__}")
+            logger.debug("Cached result for function: %s", func.__name__)
             
             return result
         return wrapper
@@ -288,23 +288,23 @@ class CacheKeys:
     INDEX_COMPOSITION = "index_composition"
     COMPOSITION_CHANGES = "composition_changes"
     STOCK_DATA = "stock_data"
-    
+
     @staticmethod
     def index_performance(start_date: str, end_date: str) -> str:
         return f"{CacheKeys.INDEX_PERFORMANCE}:{start_date}:{end_date}"
-    
+
     @staticmethod
     def index_composition(date: str) -> str:
         return f"{CacheKeys.INDEX_COMPOSITION}:{date}"
-    
+
     @staticmethod
     def composition_changes(start_date: str, end_date: str) -> str:
         return f"{CacheKeys.COMPOSITION_CHANGES}:{start_date}:{end_date}"
-    
+
     @staticmethod
     def stock_data(symbol: str, date: str) -> str:
         return f"{CacheKeys.STOCK_DATA}:{symbol}:{date}"
-    
+
     @staticmethod
     def invalidate_date_range(start_date: str, end_date: str):
         """Invalidate all caches for a date range."""
@@ -319,10 +319,10 @@ class CacheKeys:
             f"{CacheKeys.COMPOSITION_CHANGES}:*{start_date}*",
             f"{CacheKeys.COMPOSITION_CHANGES}:*{end_date}*",
         ]
-        
+
         # Batch invalidation is more efficient than individual deletes
         total_deleted = 0
         for pattern in patterns:
             total_deleted += cache.delete_pattern(pattern)
-        
+
         return total_deleted

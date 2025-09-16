@@ -171,10 +171,20 @@ class DatabaseManager:
             logger.error(f"Query: {query}")
             raise
     
-    def bulk_insert_df(self, table_name: str, df: pd.DataFrame, if_exists: str = 'append') -> int:
-        """Bulk insert DataFrame into table using DuckDB's efficient methods."""
+    def bulk_insert_df(self, table_name: str, df: pd.DataFrame, if_exists: str = 'append', on_conflict: Optional[str] = None, conflict_target: Optional[List[str]] = None) -> int:
+        """Bulk insert DataFrame into table using DuckDB's efficient methods.
+
+        Args:
+            table_name: Destination table
+            df: DataFrame to insert
+            if_exists: 'append' (default), 'replace', or 'fail'
+            on_conflict: None (default) or 'do_nothing' or 'do_update'
+            conflict_target: Columns that define the conflict target (e.g., ['symbol','date'])
+        """
         conn = self.get_connection()
         try:
+            if df is None or df.empty:
+                return 0
             # Register DataFrame as temporary view - DuckDB's zero-copy integration
             # Allows SQL queries directly on pandas data without serialization
             conn.register('bulk_data', df)
@@ -189,12 +199,65 @@ class DatabaseManager:
                 if count > 0:
                     raise ValueError(f"Table {table_name} already contains data")
             
-            # Bulk insert via SELECT - much faster than row-by-row insertion
-            result = conn.execute(f"INSERT INTO {table_name} SELECT * FROM bulk_data")
+            # Build insert SQL with DuckDB-compatible upsert handling
+            if on_conflict and conflict_target:
+                # DuckDB approach: Delete existing records first, then insert
+                if on_conflict in ['do_update', 'do_nothing']:
+                    # First, delete existing records that would conflict
+                    if len(conflict_target) == 1:
+                        key_col = conflict_target[0]
+                        delete_sql = f"DELETE FROM {table_name} WHERE {key_col} IN (SELECT {key_col} FROM bulk_data)"
+                    elif len(conflict_target) == 2:
+                        key1, key2 = conflict_target
+                        delete_sql = f"DELETE FROM {table_name} WHERE ({key1}, {key2}) IN (SELECT {key1}, {key2} FROM bulk_data)"
+                    else:
+                        # Fallback for complex keys
+                        where_conditions = ' AND '.join([f"{table_name}.{col} = bulk_data.{col}" for col in conflict_target])
+                        delete_sql = f"DELETE FROM {table_name} WHERE EXISTS (SELECT 1 FROM bulk_data WHERE {where_conditions})"
+                    
+                    # Execute delete only if we're doing updates
+                    if on_conflict == 'do_update':
+                        conn.execute(delete_sql)
+                        logger.debug(f"Deleted existing records for upsert in {table_name}")
+                    elif on_conflict == 'do_nothing':
+                        # For do_nothing, we filter out existing records instead of deleting
+                        if len(conflict_target) == 2:
+                            key1, key2 = conflict_target
+                            sql = f"""
+                                INSERT INTO {table_name} 
+                                SELECT * FROM bulk_data 
+                                WHERE (bulk_data.{key1}, bulk_data.{key2}) NOT IN 
+                                (SELECT {key1}, {key2} FROM {table_name})
+                            """
+                        else:
+                            # Single key version
+                            key_col = conflict_target[0]
+                            sql = f"""
+                                INSERT INTO {table_name} 
+                                SELECT * FROM bulk_data 
+                                WHERE bulk_data.{key_col} NOT IN (SELECT {key_col} FROM {table_name})
+                            """
+                        result = conn.execute(sql)
+                        conn.unregister('bulk_data')
+                        return result.rowcount if hasattr(result, 'rowcount') else 0
+                
+                # Now insert all records (for do_update) or fall through for regular insert
+                sql = f"INSERT INTO {table_name} SELECT * FROM bulk_data"
+            else:
+                # Default bulk insert via SELECT - much faster than row-by-row insertion
+                sql = f"INSERT INTO {table_name} SELECT * FROM bulk_data"
+
+            result = conn.execute(sql)
             conn.unregister('bulk_data')
             
-            rows_inserted = result.rowcount if hasattr(result, 'rowcount') else len(df)
-            logger.info(f"Bulk inserted {rows_inserted} rows into {table_name}")
+            # Handle rowcount reporting for different scenarios
+            if hasattr(result, 'rowcount') and result.rowcount >= 0:
+                rows_inserted = result.rowcount
+            else:
+                # DuckDB may return -1 for some operations, use DataFrame length as fallback
+                rows_inserted = len(df)
+            
+            logger.info(f"Bulk processed {rows_inserted} rows for {table_name}")
             return rows_inserted
             
         except Exception as e:

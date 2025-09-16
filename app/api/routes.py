@@ -6,7 +6,6 @@ from datetime import date, datetime
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, Depends
-from fastapi.responses import FileResponse
 import structlog
 
 from app.models.schemas import (
@@ -56,8 +55,7 @@ async def build_index(
         # Async because index building can be time-consuming for large date ranges
         result = await index_service.build_index_for_date_range(
             start_date=request.start_date,
-            end_date=end_date,
-            force_rebuild=request.force_rebuild
+            end_date=end_date
         )
         
         # Convert service result to appropriate HTTP status codes
@@ -209,35 +207,22 @@ async def get_composition_changes(
 # POST used because export creates server-side resources (files)
 @api_router.post("/export-data", response_model=ExportDataResponse, tags=["Data Export"])
 async def export_data(
-    request: ExportDataRequest,
     db: DatabaseManager = Depends(get_db)
 ):
     """
-    Export index data to Excel format.
+    Export all index data to Excel format.
     
-    Exports performance data, compositions, and composition changes
-    to a well-formatted Excel file with multiple sheets.
+    Exports all index performance, daily compositions, and composition changes
+    to a well-formatted Excel file with clean headers and numeric formatting.
     """
     try:
-        # Structured logging with relevant context for troubleshooting
-        logger.info(
-            "Exporting data",
-            start_date=request.start_date,
-            end_date=request.end_date,
-            format=request.file_format
-        )
+        logger.info("Exporting all data to Excel")
         
-        # Export service handles complex file generation logic
+        # Export service handles simple data export - all data, no filters
         export_service = ExportService(db=db)
         
-        # Pass through all user preferences for flexible export options
-        result = export_service.export_data(
-            start_date=request.start_date,
-            end_date=request.end_date,
-            include_performance=request.include_performance,
-            include_compositions=request.include_compositions,
-            include_changes=request.include_changes,
-        )
+        # Simple export - all data, no parameters
+        result = export_service.export_all_data()
         
         return ExportDataResponse(
             message="Export completed successfully",
@@ -249,29 +234,6 @@ async def export_data(
     except Exception as e:
         logger.error("Failed to export data", error=str(e))
         raise HTTPException(status_code=500, detail=f"Failed to export data: {str(e)}")
-
-
-@api_router.get("/download-export/{filename}", tags=["Data Export"])
-async def download_export(filename: str):
-    """
-    Download an exported file.
-    
-    Returns the specified export file for download.
-    """
-    try:
-        # TODO: Critical security considerations needed:
-        # 1. Path traversal attack prevention (../../etc/passwd)
-        # 2. File existence validation
-        # 3. Access control (user can only download their own files)
-        # 4. File type validation
-        
-        raise HTTPException(status_code=501, detail="File download not yet implemented")
-        
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Failed to download export", filename=filename, error=str(e))
-        raise HTTPException(status_code=500, detail=f"Failed to download file: {str(e)}")
 
 
 # Utility Endpoints - Administrative and debugging endpoints

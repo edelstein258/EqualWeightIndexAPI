@@ -86,7 +86,6 @@ The application uses DuckDB with the following main tables:
 
 ### Data Export
 - `POST /api/v1/export-data` - Export data to Excel
-- `GET /api/v1/download-export/{filename}` - Download exported file
 
 ### Utilities
 - `GET /health` - Health check
@@ -244,13 +243,7 @@ curl "http://localhost:8000/api/v1/index-composition?date=2023-01-15"
 ```bash
 curl -X POST "http://localhost:8000/api/v1/export-data" \
   -H "Content-Type: application/json" \
-  -d '{
-    "start_date": "2023-01-01",
-    "end_date": "2023-01-31",
-    "include_performance": true,
-    "include_compositions": true,
-    "include_changes": true
-  }'
+  -d '{}'
 ```
 
 ## Development Status

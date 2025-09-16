@@ -8,12 +8,11 @@ from decimal import Decimal
 from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
-import structlog
 from app.core.config import get_settings
 from app.core.database import DatabaseManager, get_db
 from app.core.cache import CacheManager, get_cache, CacheKeys
 
-logger = structlog.get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 
 class IndexConstructionService:
@@ -29,25 +28,21 @@ class IndexConstructionService:
     async def build_index_for_date_range(
         self, 
         start_date: date, 
-        end_date: date, 
-        force_rebuild: bool = False
+        end_date: date
     ) -> Dict:
         """
         Build the equal-weighted index for a date range.
+        Simplified - no force rebuild option.
         
         Args:
             start_date: Start date for index construction
-            end_date: End date for index construction  
-            force_rebuild: Whether to rebuild existing data
+            end_date: End date for index construction
             
         Returns:
             Dictionary with construction results
         """
         logger.info(
-            "Building index for date range",
-            start_date=start_date,
-            end_date=end_date,
-            force_rebuild=force_rebuild
+            f"Building index for date range: {start_date} to {end_date}"
         )
         
         dates_processed = []
@@ -61,16 +56,16 @@ class IndexConstructionService:
         
         # Track state between dates for performance calculation and change detection
         previous_composition = None
-        previous_index_value = None
+        previous_cumulative_return = None
         
         for current_date in business_days:
             try:
-                logger.info("Processing date", date=current_date)
+                logger.info(f"Processing date: {current_date}")
                 
-                # Skip existing data unless explicitly rebuilding to avoid duplicate work
-                # Critical for incremental updates and data consistency
-                if not force_rebuild and self._index_data_exists(current_date):
-                    logger.info("Index data already exists, skipping", date=current_date)
+                # Skip existing data to avoid duplicate work
+                # Simplified approach - always skip if data exists
+                if self._index_data_exists(current_date):
+                    logger.info(f"Index data already exists, skipping date: {current_date}")
                     # Load existing data to maintain continuity for next day's calculations
                     existing_composition = self._load_existing_composition(current_date)
                     existing_performance = self._load_existing_performance(current_date)
@@ -78,7 +73,7 @@ class IndexConstructionService:
                     if existing_composition is not None:
                         previous_composition = existing_composition
                     if existing_performance is not None:
-                        previous_index_value = float(existing_performance['index_value'])
+                        previous_cumulative_return = float(existing_performance['cumulative_return']) if existing_performance['cumulative_return'] else 0.0
                     
                     dates_processed.append(current_date.isoformat())
                     continue
@@ -86,7 +81,7 @@ class IndexConstructionService:
                 # Core business logic: build daily composition from market cap rankings
                 composition_result = await self._build_composition_for_date(current_date)
                 if not composition_result['success']:
-                    logger.warning("Failed to build composition", date=current_date)
+                    logger.warning(f"Failed to build composition for date: {current_date}")
                     continue
                 
                 current_composition = composition_result['composition']
@@ -105,29 +100,24 @@ class IndexConstructionService:
                         self._store_composition_changes(changes)
                 
                 # Calculate index performance
-                performance_result = self._calculate_index_performance(
-                    current_composition,
-                    current_date,
-                    previous_index_value
-                )
+                performance_result = self._calculate_index_performance(current_composition, current_date)
                 
                 if performance_result['success']:
                     performance_records_created += 1
-                    previous_index_value = float(performance_result['index_value'])
+                    previous_cumulative_return = float(performance_result['cumulative_return'])
                 
                 # Update for next iteration
                 previous_composition = current_composition
                 dates_processed.append(current_date.isoformat())
                 
                 logger.info(
-                    "Completed date processing",
-                    date=current_date,
-                    composition_size=len(current_composition),
-                    index_value=previous_index_value
+                    f"Completed date processing: {current_date}, "
+                    f"composition_size={len(current_composition)}, "
+                    f"cumulative_return={previous_cumulative_return}"
                 )
                 
             except Exception as e:
-                logger.error("Failed to process date", date=current_date, error=str(e))
+                logger.error(f"Failed to process date {current_date}: {str(e)}")
                 continue
         
         # Clear related caches
@@ -141,7 +131,7 @@ class IndexConstructionService:
             "changes_detected": changes_detected
         }
         
-        logger.info("Index building completed", result=result)
+        logger.info(f"Index building completed: {result}")
         return result
     
     async def _build_composition_for_date(self, target_date: date) -> Dict:
@@ -154,7 +144,7 @@ class IndexConstructionService:
         Returns:
             Dictionary with composition building results
         """
-        logger.info("Building composition", date=target_date)
+        logger.info(f"Building composition for date: {target_date}")
         
         try:
             # Rank stocks by market cap - the core methodology for equal-weight index
@@ -164,10 +154,8 @@ class IndexConstructionService:
             # Data quality check - need sufficient stocks to maintain index integrity
             if len(top_stocks) < self.settings.top_stocks_count:
                 logger.warning(
-                    "Insufficient stocks available",
-                    date=target_date,
-                    available=len(top_stocks),
-                    required=self.settings.top_stocks_count
+                    f"Insufficient stocks available for {target_date}: "
+                    f"available={len(top_stocks)}, required={self.settings.top_stocks_count}"
                 )
                 return {"success": False, "error": "Insufficient stock data"}
             
@@ -189,7 +177,7 @@ class IndexConstructionService:
                 symbol = row['symbol']
                 price = Decimal(str(row['close_price']))
                 market_cap = Decimal(str(row['market_cap']))
-                rank = idx + 1  # 1-based ranking
+                rank = int(row['sp500_rank'])  # Use the actual S&P 500 rank from metadata
                 
                 # Calculate fractional shares needed to achieve equal dollar weighting
                 # This is the core equal-weight calculation: same $ amount ÷ stock price
@@ -204,7 +192,8 @@ class IndexConstructionService:
                     'weight': equal_weight,         # Equal weight (1/N)
                     'price': price,                 # Price used for calculation
                     'shares_in_index': shares_in_index,  # Fractional shares held
-                    'notional_value': equal_notional_value  # Dollar amount per stock
+                    'notional_value': equal_notional_value,  # Dollar amount per stock
+                    'created_at': pd.Timestamp.now()  # Timestamp for record creation
                 }
                 
                 composition_records.append(composition_record)
@@ -214,10 +203,8 @@ class IndexConstructionService:
             self.db.bulk_insert_df('index_compositions', composition_df, if_exists='append')
             
             logger.info(
-                "Composition built successfully",
-                date=target_date,
-                stocks_count=len(composition_records),
-                total_notional=total_index_value
+                f"Composition built successfully for {target_date}: "
+                f"stocks_count={len(composition_records)}, total_notional={total_index_value}"
             )
             
             return {
@@ -227,57 +214,63 @@ class IndexConstructionService:
             }
             
         except Exception as e:
-            logger.error("Failed to build composition", date=target_date, error=str(e))
+            logger.error(f"Failed to build composition for {target_date}: {str(e)}")
             return {"success": False, "error": str(e)}
     
     def _get_top_stocks_for_date(self, target_date: date) -> pd.DataFrame:
         """
-        Get top stocks by market cap for a specific date.
+        Get top stocks by market cap for a specific date using date-wise stocks metadata.
         
         Args:
             target_date: Date to get stocks for
             
         Returns:
-            DataFrame with stock data sorted by market cap
+            DataFrame with stock data sorted by market cap (includes daily price data)
         """
-        # Query to get stock data for the date, with fallback to closest previous date
-        query = """
-        WITH date_filtered AS (
+        # Get more stocks than needed in case some are filtered out
+        limit = self.settings.top_stocks_count * 2
+
+        # Query to get stock metadata and daily price data for the specific date
+        # Uses the new date-wise stocks metadata table joined with daily stock data
+        query = f"""
+        WITH stocks_for_date AS (
             SELECT 
-                symbol,
-                date,
-                close_price,
-                market_cap,
+                s.symbol,
+                s.date,
+                s.market_cap,
+                s.sp500_rank,
+                s.sp500_weight,
+                d.close_price,
+                d.volume,
                 ROW_NUMBER() OVER (
-                    PARTITION BY symbol 
-                    ORDER BY date DESC
+                    PARTITION BY s.symbol 
+                    ORDER BY s.date DESC
                 ) as rn
-            FROM daily_stock_data 
-            WHERE date <= ?
-              AND market_cap > 0
-              AND close_price > 0
+            FROM stocks s
+            JOIN daily_stock_data d ON s.symbol = d.symbol AND s.date = d.date
+            WHERE s.date <= '{target_date.isoformat()}'
+              AND s.market_cap > 0
+              AND d.close_price > 0
+              AND s.sp500_rank IS NOT NULL
         )
         SELECT 
             symbol,
             date,
             close_price,
-            market_cap
-        FROM date_filtered 
+            market_cap,
+            sp500_rank,
+            sp500_weight,
+            volume
+        FROM stocks_for_date 
         WHERE rn = 1
-        ORDER BY market_cap DESC
-        LIMIT ?
+        ORDER BY sp500_rank ASC
+        LIMIT {limit}
         """
         
-        # Get more stocks than needed in case some are filtered out
-        limit = self.settings.top_stocks_count * 2
-        
-        result = self.db.execute_query(
-            query, 
-            [target_date.isoformat(), limit]
-        )
+        result = self.db.execute_query(query)
         
         if not result:
-            logger.warning("No stock data found", date=target_date)
+            logger.warning(f"No stock data found for date: {target_date}")
             return pd.DataFrame()
         
         df = pd.DataFrame(result)
@@ -289,107 +282,124 @@ class IndexConstructionService:
         ].copy()
         
         logger.info(
-            "Retrieved stocks for date",
-            date=target_date,
-            stocks_found=len(df),
-            date_range=f"{df['date'].min()} to {df['date'].max()}" if len(df) > 0 else "N/A"
+            f"Retrieved stocks for {target_date}: {len(df)} stocks found, "
+            f"date_range={df['date'].min()} to {df['date'].max() if len(df) > 0 else 'N/A'}"
         )
         
         return df.reset_index(drop=True)
     
     def _calculate_total_index_value(self, target_date: date) -> Decimal:
         """
-        Calculate the total index value for equal weighting.
+        Calculate the total index value for equal weighting using cumulative returns.
         
         Args:
             target_date: Date to calculate for
             
         Returns:
-            Total index value
+            Total index value based on cumulative returns
         """
         # For the first date, use the initial index value from settings
-        if not self._has_previous_index_value(target_date):
+        if not self._has_previous_performance(target_date):
             return Decimal(str(self.settings.initial_index_value))
         
-        # For subsequent dates, get the previous index value and apply returns
+        # For subsequent dates, calculate index value from cumulative return
         previous_performance = self._get_previous_performance(target_date)
-        if previous_performance:
-            return Decimal(str(previous_performance['index_value']))
+        if previous_performance and previous_performance['cumulative_return'] is not None:
+            cumulative_return = float(previous_performance['cumulative_return']) / 100  # Convert from percentage
+            current_index_value = Decimal(str(self.settings.initial_index_value)) * (1 + Decimal(str(cumulative_return)))
+            return current_index_value
         
         # Fallback to initial value
         return Decimal(str(self.settings.initial_index_value))
     
     def _calculate_index_performance(
-        self, 
-        composition: List[Dict], 
-        current_date: date, 
-        previous_index_value: Optional[float]
+        self,
+        composition: List[Dict],
+        current_date: date
     ) -> Dict:
         """
-        Calculate index performance metrics.
+        Calculate simplified index performance metrics using single DuckDB query.
+        Only calculates daily_return and cumulative_return.
         
         Args:
             composition: Current index composition
             current_date: Date of performance calculation
-            previous_index_value: Previous day's index value
+            previous_cumulative_return: Previous day's cumulative return
             
         Returns:
             Dictionary with performance calculation results
         """
         try:
-            # Calculate current index value
-            total_notional_value = sum(
-                float(stock['notional_value']) for stock in composition
+            # Use DuckDB to calculate performance in a single query
+            # Prepare composition values for the query
+            composition_values = ', '.join([f"({float(stock['notional_value'])})" for stock in composition])
+            initial_value = float(self.settings.initial_index_value)
+            
+            query = f"""
+            WITH 
+            -- Previous performance data
+            prev_performance AS (
+                SELECT cumulative_return as prev_cum_return
+                FROM index_performance 
+                WHERE date < '{current_date.isoformat()}'
+                ORDER BY date DESC 
+                LIMIT 1
+            ),
+            -- Current composition values
+            current_values AS (
+                SELECT SUM(notional_value) as current_total_value
+                FROM (VALUES {composition_values}) AS comp(notional_value)
+            ),
+            -- Initial value from settings
+            initial_value AS (
+                SELECT {initial_value} as init_value
             )
-            current_index_value = Decimal(str(total_notional_value))
+            SELECT 
+                -- Calculate daily return
+                CASE 
+                    WHEN prev.prev_cum_return IS NOT NULL THEN
+                        ((curr.current_total_value / init.init_value) - 1) * 100 - prev.prev_cum_return
+                    ELSE NULL 
+                END as daily_return,
+                -- Calculate cumulative return
+                ((curr.current_total_value / init.init_value) - 1) * 100 as cumulative_return
+            FROM current_values curr
+            CROSS JOIN initial_value init
+            LEFT JOIN prev_performance prev ON 1=1
+            """
             
-            # Calculate returns
-            daily_return = None
-            cumulative_return = None
+            result = self.db.execute_query(query)
             
-            if previous_index_value is not None:
-                prev_value = Decimal(str(previous_index_value))
-                daily_return = (current_index_value / prev_value - 1) * 100
+            if not result:
+                raise ValueError("Failed to calculate performance metrics")
             
-            # Calculate cumulative return from inception
-            initial_value = Decimal(str(self.settings.initial_index_value))
-            cumulative_return = (current_index_value / initial_value - 1) * 100
+            perf_data = result[0]
+            daily_return = perf_data['daily_return']
+            cumulative_return = perf_data['cumulative_return']
             
-            # Calculate total market cap
-            total_market_cap = sum(
-                float(stock['market_cap']) for stock in composition
-            )
-            
-            # Calculate volatility (rolling 30-day if we have enough data)
-            volatility = self._calculate_volatility(current_date)
-            
-            # Create performance record
+            # Create simplified performance record
             performance_record = {
                 'date': current_date,
-                'index_value': current_index_value,
                 'daily_return': daily_return,
                 'cumulative_return': cumulative_return,
-                'total_market_cap': Decimal(str(total_market_cap)),
-                'total_notional_value': current_index_value,
-                'number_of_stocks': len(composition),
-                'volatility': volatility
+                'created_at': pd.Timestamp.now()
             }
             
-            # Store in database
+            # Store in database using single insert
             performance_df = pd.DataFrame([performance_record])
             self.db.bulk_insert_df('index_performance', performance_df, if_exists='append')
             
             logger.info(
                 "Performance calculated",
                 date=current_date,
-                index_value=float(current_index_value),
-                daily_return=float(daily_return) if daily_return else None
+                daily_return=float(daily_return) if daily_return else None,
+                cumulative_return=float(cumulative_return)
             )
             
             return {
                 "success": True,
-                "index_value": current_index_value,
                 "daily_return": daily_return,
+                "cumulative_return": cumulative_return,
                 "performance_record": performance_record
             }
             
@@ -485,50 +495,12 @@ class IndexConstructionService:
             self.db.bulk_insert_df('composition_changes', changes_df, if_exists='append')
             logger.info("Stored composition changes", count=len(changes))
     
-    def _calculate_volatility(self, current_date: date, window: int = 30) -> Optional[Decimal]:
-        """
-        Calculate rolling volatility for the index.
-        
-        Args:
-            current_date: Current date
-            window: Rolling window size in days
-            
-        Returns:
-            Annualized volatility or None if insufficient data
-        """
-        try:
-            query = """
-            SELECT daily_return
-            FROM index_performance 
-            WHERE date <= ? 
-              AND daily_return IS NOT NULL
-            ORDER BY date DESC
-            LIMIT ?
-            """
-            
-            result = self.db.execute_query(query, [current_date.isoformat(), window])
-            
-            if len(result) < window:
-                return None
-            
-            returns = [float(row['daily_return']) / 100 for row in result]  # Convert to decimal
-            returns_series = pd.Series(returns)
-            
-            # Calculate annualized volatility (assuming 252 trading days)
-            daily_vol = returns_series.std()
-            annual_vol = daily_vol * (252 ** 0.5) * 100  # Convert back to percentage
-            
-            return Decimal(str(round(annual_vol, 6)))
-            
-        except Exception as e:
-            logger.error("Failed to calculate volatility", date=current_date, error=str(e))
-            return None
     
     def _index_data_exists(self, target_date: date) -> bool:
         """Check if index data already exists for a date."""
         try:
-            query = "SELECT COUNT(*) as count FROM index_performance WHERE date = ?"
-            result = self.db.execute_query(query, [target_date.isoformat()])
+            query = f"SELECT COUNT(*) as count FROM index_performance WHERE date = '{target_date.isoformat()}'"
+            result = self.db.execute_query(query)
             return result[0]['count'] > 0
         except:
             return False
@@ -536,12 +508,12 @@ class IndexConstructionService:
     def _load_existing_composition(self, target_date: date) -> Optional[List[Dict]]:
         """Load existing composition for a date."""
         try:
-            query = """
+            query = f"""
             SELECT * FROM index_compositions 
-            WHERE date = ? 
+            WHERE date = '{target_date.isoformat()}' 
             ORDER BY rank_by_market_cap
             """
-            result = self.db.execute_query(query, [target_date.isoformat()])
+            result = self.db.execute_query(query)
             return result if result else None
         except:
             return None
@@ -549,21 +521,21 @@ class IndexConstructionService:
     def _load_existing_performance(self, target_date: date) -> Optional[Dict]:
         """Load existing performance for a date."""
         try:
-            query = "SELECT * FROM index_performance WHERE date = ?"
-            result = self.db.execute_query(query, [target_date.isoformat()])
+            query = f"SELECT * FROM index_performance WHERE date = '{target_date.isoformat()}'"
+            result = self.db.execute_query(query)
             return result[0] if result else None
         except:
             return None
     
-    def _has_previous_index_value(self, current_date: date) -> bool:
-        """Check if there's a previous index value before the current date."""
+    def _has_previous_performance(self, current_date: date) -> bool:
+        """Check if there's a previous performance record before the current date."""
         try:
-            query = """
+            query = f"""
             SELECT COUNT(*) as count 
             FROM index_performance 
-            WHERE date < ?
+            WHERE date < '{current_date.isoformat()}'
             """
-            result = self.db.execute_query(query, [current_date.isoformat()])
+            result = self.db.execute_query(query)
             return result[0]['count'] > 0
         except:
             return False
@@ -571,13 +543,13 @@ class IndexConstructionService:
     def _get_previous_performance(self, current_date: date) -> Optional[Dict]:
         """Get the most recent performance record before the current date."""
         try:
-            query = """
+            query = f"""
             SELECT * FROM index_performance 
-            WHERE date < ? 
+            WHERE date < '{current_date.isoformat()}' 
             ORDER BY date DESC 
             LIMIT 1
             """
-            result = self.db.execute_query(query, [current_date.isoformat()])
+            result = self.db.execute_query(query)
             return result[0] if result else None
         except:
             return None

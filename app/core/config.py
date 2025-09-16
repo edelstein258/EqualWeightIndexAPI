@@ -41,7 +41,7 @@ class Settings(BaseSettings):
     # Redis Configuration - separate connection parameters for flexibility
     # Supports both URL format and individual parameters for different deployment scenarios
     redis_url: str = Field(default="redis://localhost:6379/0", alias="REDIS_URL")
-    redis_host: str = Field(default="localhost", alias="REDIS_HOST")
+    redis_host: str = Field(default="redis", alias="REDIS_HOST")
     redis_port: int = Field(default=6379, alias="REDIS_PORT")
     redis_db: int = Field(default=0, alias="REDIS_DB")  # Use DB 0 to avoid conflicts
     redis_password: Optional[str] = Field(default=None, alias="REDIS_PASSWORD")
@@ -50,8 +50,9 @@ class Settings(BaseSettings):
     cache_ttl: int = Field(default=3600, alias="CACHE_TTL")  # 1 hour balances data freshness vs performance
     cache_prefix: str = "equal_weight_index"  # Namespace to avoid collisions with other apps
 
-    # Data Source Configuration - Yahoo Finance is free and reliable for our use case
-    # No API keys required for Yahoo Finance data access
+    # Data Source Configuration - Polygon API for professional market data
+    # Requires API key from polygon.io for access to stock data
+    polygon_api_key: Optional[str] = Field(default=None, alias="POLYGON_API_KEY")
 
     # Application Settings - reliability and observability configuration
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")  # INFO level balances verbosity vs noise
@@ -84,7 +85,7 @@ class Settings(BaseSettings):
             return Path(path_str)
         else:
             return Path("./data/stock_index.duckdb")
-    
+
     @property
     def redis_connection_kwargs(self) -> dict:
         """Get Redis connection kwargs."""
@@ -100,7 +101,7 @@ class Settings(BaseSettings):
         if self.redis_password:
             kwargs["password"] = self.redis_password
         return kwargs
-    
+
     def get_cache_key(self, prefix: str, *args) -> str:
         """Generate a cache key with the application prefix."""
         # Hierarchical key naming with app prefix prevents cache collisions

@@ -15,12 +15,83 @@ logger = structlog.get_logger(__name__)
 
 
 class DataRetrievalService:
-    """Service for retrieving index data with caching support."""
+    """Service for retrieving index data with caching support and shared queries."""
 
     def __init__(self, db: DatabaseManager = None, cache: CacheManager = None):
         self.settings = get_settings()
         self.db = db or get_db()
         self.cache = cache or get_cache()
+    
+    # Shared SQL query methods - used by both API and export
+    def get_performance_data(self, start_date: date = None, end_date: date = None) -> List[Dict]:
+        """Get performance data with optional date filtering."""
+        if start_date and end_date:
+            query = """
+            SELECT date, daily_return, cumulative_return
+            FROM index_performance 
+            WHERE date BETWEEN ? AND ?
+            ORDER BY date
+            """
+            return self.db.execute_query(query, [start_date.isoformat(), end_date.isoformat()])
+        else:
+            query = """
+            SELECT date, daily_return, cumulative_return
+            FROM index_performance
+            ORDER BY date
+            """
+            return self.db.execute_query(query, [])
+    
+    def get_composition_data(self, target_date: date = None) -> List[Dict]:
+        """Get composition data with optional date filtering."""
+        if target_date:
+            query = """
+            SELECT 
+                ic.date, ic.symbol, s.company_name, s.sector, s.industry,
+                ic.rank_by_market_cap, ic.market_cap, ic.weight, ic.price,
+                ic.shares_in_index, ic.notional_value
+            FROM index_compositions ic
+            JOIN stocks s ON ic.symbol = s.symbol
+            WHERE ic.date = ?
+            ORDER BY ic.rank_by_market_cap
+            """
+            return self.db.execute_query(query, [target_date.isoformat()])
+        else:
+            query = """
+            SELECT 
+                ic.date, ic.symbol, s.company_name, s.sector, s.industry,
+                ic.rank_by_market_cap, ic.market_cap, ic.weight, ic.price,
+                ic.shares_in_index, ic.notional_value
+            FROM index_compositions ic
+            JOIN stocks s ON ic.symbol = s.symbol
+            ORDER BY ic.date, ic.rank_by_market_cap
+            """
+            return self.db.execute_query(query, [])
+    
+    def get_changes_data(self, start_date: date = None, end_date: date = None) -> List[Dict]:
+        """Get composition changes data with optional date filtering."""
+        if start_date and end_date:
+            query = """
+            SELECT 
+                cc.date, cc.symbol, s.company_name, cc.action,
+                cc.previous_rank, cc.new_rank, cc.market_cap,
+                cc.replaced_symbol, cc.reason
+            FROM composition_changes cc
+            LEFT JOIN stocks s ON cc.symbol = s.symbol
+            WHERE cc.date BETWEEN ? AND ?
+            ORDER BY cc.date DESC, cc.action, cc.symbol
+            """
+            return self.db.execute_query(query, [start_date.isoformat(), end_date.isoformat()])
+        else:
+            query = """
+            SELECT 
+                cc.date, cc.symbol, s.company_name, cc.action,
+                cc.previous_rank, cc.new_rank, cc.market_cap,
+                cc.replaced_symbol, cc.reason
+            FROM composition_changes cc
+            LEFT JOIN stocks s ON cc.symbol = s.symbol
+            ORDER BY cc.date DESC, cc.action, cc.symbol
+            """
+            return self.db.execute_query(query, [])
 
     async def get_index_performance(
         self, 
@@ -29,13 +100,14 @@ class DataRetrievalService:
     ) -> Dict:
         """
         Get index performance data for a date range with caching.
+        Simplified to return only date, daily_return, and cumulative_return.
         
         Args:
             start_date: Start date for performance data
             end_date: End date for performance data
             
         Returns:
-            Dictionary with performance data and metadata
+            Dictionary with simplified performance data
         """
         logger.info("Getting index performance", start_date=start_date, end_date=end_date)
         
@@ -48,37 +120,15 @@ class DataRetrievalService:
             return cached_data
         
         try:
-            # Query performance data
-            query = """
-            SELECT 
-                date,
-                index_value,
-                daily_return,
-                cumulative_return,
-                total_market_cap,
-                total_notional_value,
-                number_of_stocks,
-                volatility
-            FROM index_performance 
-            WHERE date BETWEEN ? AND ?
-            ORDER BY date
-            """
-            
-            result = self.db.execute_query(
-                query, 
-                [start_date.isoformat(), end_date.isoformat()]
-            )
-            
-            # Calculate additional analytics
-            analytics = self._calculate_performance_analytics(result)
+            # Use shared query method
+            result = self.get_performance_data(start_date, end_date)
             
             response_data = {
                 "success": True,
                 "performance": result,
                 "start_date": start_date.isoformat(),
                 "end_date": end_date.isoformat(),
-                "total_records": len(result),
-                "analytics": analytics
+                "total_records": len(result)
             }
             
             # Cache the result
@@ -101,12 +151,13 @@ class DataRetrievalService:
     async def get_index_composition(self, target_date: date) -> Dict:
         """
         Get index composition for a specific date with caching.
+        Straightforward request - returns daily composition for single day only.
         
         Args:
             target_date: Date to get composition for
             
         Returns:
-            Dictionary with composition data
+            Dictionary with composition data (no analytics)
         """
         logger.info("Getting index composition", date=target_date)
         
@@ -119,37 +170,15 @@ class DataRetrievalService:
             return cached_data
         
         try:
-            # Query composition with stock metadata
-            query = """
-            SELECT 
-                ic.date,
-                ic.symbol,
-                s.company_name,
-                s.sector,
-                s.industry,
-                ic.rank_by_market_cap,
-                ic.market_cap,
-                ic.weight,
-                ic.price,
-                ic.shares_in_index,
-                ic.notional_value
-            FROM index_compositions ic
-            JOIN stocks s ON ic.symbol = s.symbol
-            WHERE ic.date = ?
-            ORDER BY ic.rank_by_market_cap
-            """
+            # Use shared query method
+            result = self.get_composition_data(target_date)
             
-            result = self.db.execute_query(query, [target_date.isoformat()])
-            
-            # Calculate composition analytics
-            analytics = self._calculate_composition_analytics(result) if result else {}
-            
+            # Simple response with no analytics - just the composition data
             response_data = {
                 "success": True,
                 "composition": result,
                 "date": target_date.isoformat(),
-                "total_stocks": len(result),
-                "analytics": analytics
+                "total_stocks": len(result)
             }
             
             # Cache the result
@@ -194,28 +223,8 @@ class DataRetrievalService:
             return cached_data
         
         try:
-            # Query composition changes with stock metadata
-            query = """
-            SELECT 
-                cc.date,
-                cc.symbol,
-                s.company_name,
-                cc.action,
-                cc.previous_rank,
-                cc.new_rank,
-                cc.market_cap,
-                cc.replaced_symbol,
-                cc.reason
-            FROM composition_changes cc
-            LEFT JOIN stocks s ON cc.symbol = s.symbol
-            WHERE cc.date BETWEEN ? AND ?
-            ORDER BY cc.date DESC, cc.action, cc.symbol
-            """
-            
-            result = self.db.execute_query(
-                query, 
-                [start_date.isoformat(), end_date.isoformat()]
-            )
+            # Use shared query method
+            result = self.get_changes_data(start_date, end_date)
             
             # Calculate change analytics
             analytics = self._calculate_changes_analytics(result)
@@ -249,83 +258,6 @@ class DataRetrievalService:
                 "end_date": end_date.isoformat(),
                 "total_changes": 0
             }
-
-    def _calculate_performance_analytics(self, performance_data: List[Dict]) -> Dict:
-        """Calculate additional performance analytics."""
-        if not performance_data:
-            return {}
-        
-        try:
-            df = pd.DataFrame(performance_data)
-            
-            # Convert numeric columns
-            df['daily_return'] = pd.to_numeric(df['daily_return'], errors='coerce')
-            df['index_value'] = pd.to_numeric(df['index_value'], errors='coerce')
-            
-            # Filter out null returns
-            returns = df['daily_return'].dropna()
-            
-            if len(returns) == 0:
-                return {}
-            
-            analytics = {
-                "total_return_pct": float(df['cumulative_return'].iloc[-1]) if not df['cumulative_return'].iloc[-1] is None else 0.0,
-                "avg_daily_return": float(returns.mean()),
-                "volatility": float(returns.std()) if len(returns) > 1 else 0.0,
-                "best_day": float(returns.max()),
-                "worst_day": float(returns.min()),
-                "positive_days": int((returns > 0).sum()),
-                "negative_days": int((returns < 0).sum()),
-                "total_trading_days": len(returns),
-                "sharpe_ratio": float(returns.mean() / returns.std()) if returns.std() > 0 else 0.0,
-                "max_index_value": float(df['index_value'].max()),
-                "min_index_value": float(df['index_value'].min()),
-                "final_index_value": float(df['index_value'].iloc[-1]),
-                "initial_index_value": float(df['index_value'].iloc[0])
-            }
-            
-            return analytics
-            
-        except Exception as e:
-            logger.error("Failed to calculate performance analytics", error=str(e))
-            return {}
-
-    def _calculate_composition_analytics(self, composition_data: List[Dict]) -> Dict:
-        """Calculate composition analytics like sector allocation."""
-        if not composition_data:
-            return {}
-        
-        try:
-            df = pd.DataFrame(composition_data)
-            
-            # Sector allocation
-            sector_allocation = df.groupby('sector').agg({
-                'weight': 'sum',
-                'symbol': 'count',
-                'market_cap': ['mean', 'sum']
-            }).round(4)
-            
-            sector_allocation.columns = ['total_weight', 'stock_count', 'avg_market_cap', 'total_market_cap']
-            sector_allocation = sector_allocation.reset_index()
-            
-            # Top holdings
-            top_holdings = df.nlargest(10, 'market_cap')[['symbol', 'company_name', 'market_cap', 'weight']].to_dict('records')
-            
-            analytics = {
-                "sector_allocation": sector_allocation.to_dict('records'),
-                "top_holdings": top_holdings,
-                "total_market_cap": float(df['market_cap'].sum()),
-                "avg_market_cap": float(df['market_cap'].mean()),
-                "median_market_cap": float(df['market_cap'].median()),
-                "largest_holding_pct": float(df['market_cap'].max() / df['market_cap'].sum() * 100),
-                "smallest_holding_pct": float(df['market_cap'].min() / df['market_cap'].sum() * 100)
-            }
-            
-            return analytics
-            
-        except Exception as e:
-            logger.error("Failed to calculate composition analytics", error=str(e))
-            return {}
 
     def _calculate_changes_analytics(self, changes_data: List[Dict]) -> Dict:
         """Calculate analytics for composition changes."""
@@ -412,8 +344,6 @@ class DataRetrievalService:
                 COUNT(*) as total_days,
                 MIN(date) as inception_date,
                 MAX(date) as latest_date,
-                MIN(index_value) as min_index_value,
-                MAX(index_value) as max_index_value,
                 AVG(daily_return) as avg_daily_return,
                 STDDEV(daily_return) as volatility
             FROM index_performance 
@@ -428,7 +358,6 @@ class DataRetrievalService:
                 if summary['inception_date'] and summary['latest_date']:
                     latest_performance = await self.get_latest_performance()
                     if latest_performance:
-                        summary['current_index_value'] = latest_performance['index_value']
                         summary['cumulative_return'] = latest_performance['cumulative_return']
                 
                 return {"success": True, "summary": summary}

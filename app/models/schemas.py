@@ -76,15 +76,10 @@ class IndexComposition(BaseModel):
 
 
 class IndexPerformance(BaseModel):
-    """Index performance data."""
+    """Index performance data - simplified to essential fields only."""
     date: Date = Field(..., description="Performance date")
-    index_value: Decimal = Field(..., description="Index level")
     daily_return: Optional[Decimal] = Field(None, description="Daily return percentage")
     cumulative_return: Optional[Decimal] = Field(None, description="Cumulative return from inception")
-    total_market_cap: Decimal = Field(..., description="Total market cap of index components")
-    total_notional_value: Decimal = Field(..., description="Total notional value of index")
-    number_of_stocks: int = Field(default=100, description="Number of stocks in index")
-    volatility: Optional[Decimal] = Field(None, description="Rolling 30-day volatility")
     
     class Config:
         json_encoders = {
@@ -119,10 +114,9 @@ class CompositionChange(BaseModel):
 
 # Request models
 class BuildIndexRequest(BaseModel):
-    """Request model for building index."""
+    """Request model for building index - simplified."""
     start_date: Date = Field(..., description="Start date for index construction")
     end_date: Optional[Date] = Field(None, description="End date for index construction (optional)")
-    force_rebuild: bool = Field(default=False, description="Force rebuild even if data exists")
     
     @validator('end_date')
     def validate_end_date(cls, v, values):
@@ -137,30 +131,9 @@ class BuildIndexRequest(BaseModel):
 
 
 class ExportDataRequest(BaseModel):
-    """Request model for data export."""
-    start_date: Optional[Date] = Field(None, description="Start date for export")
-    end_date: Optional[Date] = Field(None, description="End date for export")
-    include_performance: bool = Field(default=True, description="Include performance data")
-    include_compositions: bool = Field(default=True, description="Include composition data")
-    include_changes: bool = Field(default=True, description="Include composition changes")
-    file_format: str = Field(default="xlsx", description="Export file format")
-    
-    @validator('file_format')
-    def validate_file_format(cls, v):
-        if v not in ['xlsx', 'csv']:
-            raise ValueError('File format must be xlsx or csv')
-        return v
-    
-    @validator('end_date')
-    def validate_end_date(cls, v, values):
-        if v and 'start_date' in values and values['start_date'] and v < values['start_date']:
-            raise ValueError('End date must be after start date')
-        return v
-    
-    class Config:
-        json_encoders = {
-            Date: lambda v: v.isoformat()
-        }
+    """Request model for data export - simplified, no parameters needed."""
+    # No parameters - just export all data to Excel
+    pass
 
 
 # Response models

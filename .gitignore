@@ -146,3 +146,6 @@ logs/
 # OS
 .DS_Store
 Thumbs.db
+data/stock_index.duckdb.wal
+.gitignore
+app/data/stock_index.db
