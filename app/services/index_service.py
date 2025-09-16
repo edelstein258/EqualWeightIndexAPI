@@ -404,10 +404,9 @@ class IndexConstructionService:
             self.db.bulk_insert_df('index_performance', performance_df, if_exists='append')
             
             logger.info(
-                "Performance calculated",
-                date=current_date,
-                daily_return=float(daily_return) if daily_return else None,
-                cumulative_return=float(cumulative_return)
+                f"Performance calculated for {current_date}: "
+                f"daily_return={float(daily_return) if daily_return else None}, "
+                f"cumulative_return={float(cumulative_return)}"
             )
             
             return {
@@ -418,7 +417,7 @@ class IndexConstructionService:
             }
             
         except Exception as e:
-            logger.error("Failed to calculate performance", date=current_date, error=str(e))
+            logger.error(f"Failed to calculate performance for {current_date}: {str(e)}")
             return {"success": False, "error": str(e)}
     
     def _detect_composition_changes(
@@ -489,17 +488,15 @@ class IndexConstructionService:
                         break
             
             logger.info(
-                "Composition changes detected",
-                date=current_date,
-                entering=len(entering_stocks),
-                exiting=len(exiting_stocks),
-                total_changes=len(changes)
+                f"Composition changes detected for {current_date}: "
+                f"entering={len(entering_stocks)}, exiting={len(exiting_stocks)}, "
+                f"total_changes={len(changes)}"
             )
             
             return changes
             
         except Exception as e:
-            logger.error("Failed to detect composition changes", date=current_date, error=str(e))
+            logger.error(f"Failed to detect composition changes for {current_date}: {str(e)}")
             return []
     
     def _store_composition_changes(self, changes: List[Dict]) -> None:
@@ -575,6 +572,6 @@ class IndexConstructionService:
                 start_date.isoformat(), 
                 end_date.isoformat()
             )
-            logger.info("Invalidated caches for date range", start_date=start_date, end_date=end_date)
+            logger.info(f"Invalidated caches for date range {start_date} to {end_date}")
         except Exception as e:
             logger.warning("Failed to invalidate caches", error=str(e))
