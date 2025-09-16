@@ -231,39 +231,23 @@ class IndexConstructionService:
         limit = self.settings.top_stocks_count * 2
 
         # Query to get stock metadata and daily price data for the specific date
-        # Uses the new date-wise stocks metadata table joined with daily stock data
+        # Uses exact date matching and selects top stocks by market cap descending
         query = f"""
-        WITH stocks_for_date AS (
-            SELECT 
-                s.symbol,
-                s.date,
-                s.market_cap,
-                s.sp500_rank,
-                s.sp500_weight,
-                d.close_price,
-                d.volume,
-                ROW_NUMBER() OVER (
-                    PARTITION BY s.symbol 
-                    ORDER BY s.date DESC
-                ) as rn
-            FROM stocks s
-            JOIN daily_stock_data d ON s.symbol = d.symbol AND s.date = d.date
-            WHERE s.date <= '{target_date.isoformat()}'
-              AND s.market_cap > 0
-              AND d.close_price > 0
-              AND s.sp500_rank IS NOT NULL
-        )
         SELECT 
-            symbol,
-            date,
-            close_price,
-            market_cap,
-            sp500_rank,
-            sp500_weight,
-            volume
-        FROM stocks_for_date 
-        WHERE rn = 1
-        ORDER BY sp500_rank ASC
+            s.symbol,
+            s.date,
+            s.market_cap,
+            s.sp500_rank,
+            s.sp500_weight,
+            d.close_price,
+            d.volume
+        FROM stocks s
+        JOIN daily_stock_data d ON s.symbol = d.symbol AND s.date = d.date
+        WHERE s.date = '{target_date.isoformat()}'
+          AND s.market_cap > 0
+          AND d.close_price > 0
+          AND s.sp500_rank IS NOT NULL
+        ORDER BY s.market_cap DESC
         LIMIT {limit}
         """
         
@@ -318,54 +302,75 @@ class IndexConstructionService:
         current_date: date
     ) -> Dict:
         """
-        Calculate simplified index performance metrics using single DuckDB query.
-        Only calculates daily_return and cumulative_return.
+        Calculate equal-weighted index performance by averaging individual stock returns.
+        For equal-weight indices, daily return = AVG((current_price / prev_price) - 1) * 100
         
         Args:
             composition: Current index composition
             current_date: Date of performance calculation
-            previous_cumulative_return: Previous day's cumulative return
             
         Returns:
             Dictionary with performance calculation results
         """
         try:
-            # Use DuckDB to calculate performance in a single query
-            # Prepare composition values for the query
-            composition_values = ', '.join([f"({float(stock['notional_value'])})" for stock in composition])
-            initial_value = float(self.settings.initial_index_value)
+            # Get list of symbols in current composition
+            symbols = [stock['symbol'] for stock in composition]
+            symbols_str = "', '".join(symbols)
             
+            # Query to calculate equal-weighted daily return
+            # This gets the average return of all stocks in the index
             query = f"""
             WITH 
-            -- Previous performance data
+            -- Get previous day's closing prices for the same symbols
+            prev_day AS (
+                SELECT d1.symbol, d1.close_price as prev_close
+                FROM daily_stock_data d1
+                WHERE d1.symbol IN ('{symbols_str}')
+                  AND d1.date = (
+                    SELECT MAX(d2.date) 
+                    FROM daily_stock_data d2 
+                    WHERE d2.date < '{current_date.isoformat()}'
+                      AND d2.symbol = d1.symbol
+                  )
+            ),
+            -- Get current day's closing prices
+            current_day AS (
+                SELECT d.symbol, d.close_price as current_close
+                FROM daily_stock_data d
+                WHERE d.symbol IN ('{symbols_str}')
+                  AND d.date = '{current_date.isoformat()}'
+            ),
+            -- Calculate individual stock returns
+            stock_returns AS (
+                SELECT 
+                    c.symbol,
+                    ((c.current_close / p.prev_close) - 1) * 100 as stock_return
+                FROM current_day c
+                JOIN prev_day p ON c.symbol = p.symbol
+                WHERE p.prev_close > 0 AND c.current_close > 0
+            ),
+            -- Calculate equal-weighted average return
+            daily_return_calc AS (
+                SELECT AVG(stock_return) as daily_return_pct
+                FROM stock_returns
+            ),
+            -- Get previous cumulative return
             prev_performance AS (
                 SELECT cumulative_return as prev_cum_return
                 FROM index_performance 
                 WHERE date < '{current_date.isoformat()}'
                 ORDER BY date DESC 
                 LIMIT 1
-            ),
-            -- Current composition values
-            current_values AS (
-                SELECT SUM(notional_value) as current_total_value
-                FROM (VALUES {composition_values}) AS comp(notional_value)
-            ),
-            -- Initial value from settings
-            initial_value AS (
-                SELECT {initial_value} as init_value
             )
             SELECT 
-                -- Calculate daily return
+                dr.daily_return_pct as daily_return,
                 CASE 
-                    WHEN prev.prev_cum_return IS NOT NULL THEN
-                        ((curr.current_total_value / init.init_value) - 1) * 100 - prev.prev_cum_return
-                    ELSE NULL 
-                END as daily_return,
-                -- Calculate cumulative return
-                ((curr.current_total_value / init.init_value) - 1) * 100 as cumulative_return
-            FROM current_values curr
-            CROSS JOIN initial_value init
-            LEFT JOIN prev_performance prev ON 1=1
+                    WHEN pp.prev_cum_return IS NOT NULL THEN
+                        pp.prev_cum_return + dr.daily_return_pct
+                    ELSE dr.daily_return_pct
+                END as cumulative_return
+            FROM daily_return_calc dr
+            LEFT JOIN prev_performance pp ON 1=1
             """
             
             result = self.db.execute_query(query)

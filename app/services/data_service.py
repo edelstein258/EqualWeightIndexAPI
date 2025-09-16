@@ -50,7 +50,7 @@ class DataRetrievalService:
                 ic.rank_by_market_cap, ic.market_cap, ic.weight, ic.price,
                 ic.shares_in_index, ic.notional_value
             FROM index_compositions ic
-            JOIN stocks s ON ic.symbol = s.symbol
+            JOIN stocks s ON ic.symbol = s.symbol AND ic.date = s.date
             WHERE ic.date = ?
             ORDER BY ic.rank_by_market_cap
             """
@@ -62,7 +62,7 @@ class DataRetrievalService:
                 ic.rank_by_market_cap, ic.market_cap, ic.weight, ic.price,
                 ic.shares_in_index, ic.notional_value
             FROM index_compositions ic
-            JOIN stocks s ON ic.symbol = s.symbol
+            JOIN stocks s ON ic.symbol = s.symbol AND ic.date = s.date
             ORDER BY ic.date, ic.rank_by_market_cap
             """
             return self.db.execute_query(query, [])
@@ -76,7 +76,7 @@ class DataRetrievalService:
                 cc.previous_rank, cc.new_rank, cc.market_cap,
                 cc.replaced_symbol, cc.reason
             FROM composition_changes cc
-            LEFT JOIN stocks s ON cc.symbol = s.symbol
+            LEFT JOIN stocks s ON cc.symbol = s.symbol AND cc.date = s.date
             WHERE cc.date BETWEEN ? AND ?
             ORDER BY cc.date DESC, cc.action, cc.symbol
             """
@@ -88,7 +88,7 @@ class DataRetrievalService:
                 cc.previous_rank, cc.new_rank, cc.market_cap,
                 cc.replaced_symbol, cc.reason
             FROM composition_changes cc
-            LEFT JOIN stocks s ON cc.symbol = s.symbol
+            LEFT JOIN stocks s ON cc.symbol = s.symbol AND cc.date = s.date
             ORDER BY cc.date DESC, cc.action, cc.symbol
             """
             return self.db.execute_query(query, [])
