@@ -349,9 +349,11 @@ class IndexConstructionService:
                 JOIN prev_day p ON c.symbol = p.symbol
                 WHERE p.prev_close > 0 AND c.current_close > 0
             ),
-            -- Calculate equal-weighted average return
+            -- Calculate equal-weighted average return and count
             daily_return_calc AS (
-                SELECT AVG(stock_return) as daily_return_pct
+                SELECT 
+                    AVG(stock_return) as daily_return_pct,
+                    COUNT(*) as n_stocks
                 FROM stock_returns
             ),
             -- Get previous cumulative return
@@ -364,9 +366,11 @@ class IndexConstructionService:
             )
             SELECT 
                 dr.daily_return_pct as daily_return,
+                dr.n_stocks as stock_count,
                 CASE 
                     WHEN pp.prev_cum_return IS NOT NULL THEN
-                        pp.prev_cum_return + dr.daily_return_pct
+                        -- Multiplicative cumulative return: (1 + prev_cum_return/100) * (1 + daily_return/100) - 1
+                        ((1.0 + pp.prev_cum_return / 100.0) * (1.0 + dr.daily_return_pct / 100.0) - 1.0) * 100.0
                     ELSE dr.daily_return_pct
                 END as cumulative_return
             FROM daily_return_calc dr
@@ -381,6 +385,11 @@ class IndexConstructionService:
             perf_data = result[0]
             daily_return = perf_data['daily_return']
             cumulative_return = perf_data['cumulative_return']
+            stock_count = int(perf_data['stock_count'])
+            
+            # STRICT VALIDATION: Must have exactly 100 stocks with previous day prices
+            if stock_count != 100:
+                raise ValueError(f"Equal-weight index requires exactly 100 stocks with previous day prices. Found {stock_count} stocks.")
             
             # Create simplified performance record
             performance_record = {
