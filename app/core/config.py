@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     # Database Configuration - DuckDB chosen for analytical workloads and columnar storage
     # Perfect for time-series financial data with complex aggregations
     database_url: str = Field(
-        default="duckdb:///app/data/stock_index.duckdb",
+        default="duckdb:///data/stock_index.duckdb",
         alias="DATABASE_URL"
     )
 
@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     polygon_api_key: Optional[str] = Field(default=None, alias="POLYGON_API_KEY")
 
     # Application Settings - reliability and observability configuration
-    log_level: str = Field(default="INFO", alias="LOG_LEVEL")  # INFO level balances verbosity vs noise
+    log_level: str = Field(default="DEBUG", alias="LOG_LEVEL")  # INFO level balances verbosity vs noise
     max_retries: int = Field(default=3, alias="MAX_RETRIES")  # 3 retries handles transient network issues
     request_timeout: int = Field(default=30, alias="REQUEST_TIMEOUT")  # 30s timeout for external API calls
 

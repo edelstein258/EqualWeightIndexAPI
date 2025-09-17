@@ -3,6 +3,7 @@ Database connection and management using DuckDB.
 Handles connection lifecycle, schema initialization, and query execution.
 """
 import asyncio
+import os
 import logging
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
@@ -31,6 +32,12 @@ class DatabaseManager:
         if self._connection is None:
             db_path = self.settings.database_path
             logger.info(f"Connecting to DuckDB at: {db_path}")
+            # check if path file exists
+            if os.path.exists(db_path):
+                logger.info("Database file exists, size: %d bytes", os.path.getsize(db_path))
+            else:
+                logger.info("Database file does not exist, will be created.")
+
             # Create data directory if it doesn't exist - prevents startup failures
             db_path.parent.mkdir(parents=True, exist_ok=True)
             # DuckDB creates the file if it doesn't exist

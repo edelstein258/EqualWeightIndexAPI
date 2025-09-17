@@ -1,24 +1,6 @@
 -- Equal Weight Index Database Schema - DuckDB Optimized
 -- Tables for stock metadata, daily prices, index compositions and performance
 
--- Date-wise stock metadata table
--- This table stores stock metadata for each date to handle composition changes
-CREATE TABLE IF NOT EXISTS stocks (
-    symbol VARCHAR(10) NOT NULL,
-    date DATE NOT NULL,
-    company_name VARCHAR(255),
-    sector VARCHAR(100),
-    industry VARCHAR(100),
-    market_cap DECIMAL(20, 2) NOT NULL,
-    shares_outstanding BIGINT,
-    sp500_weight DECIMAL(8, 6), -- Weight in S&P 500 index
-    sp500_rank INTEGER, -- Rank by market cap in S&P 500
-    country VARCHAR(50) DEFAULT 'US',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    
-    PRIMARY KEY (symbol, date)
-);
-
 -- Daily stock price and market cap data
 -- Using DuckDB's efficient date and decimal types
 CREATE TABLE IF NOT EXISTS daily_stock_data (
@@ -30,8 +12,15 @@ CREATE TABLE IF NOT EXISTS daily_stock_data (
     close_price DECIMAL(12, 4) NOT NULL,
     adjusted_close DECIMAL(12, 4),
     volume BIGINT,
+    vwap DECIMAL(12, 4), -- Volume-weighted average price from Polygon v2
+    transactions INTEGER, -- Number of transactions from Polygon v2
+    after_hours DECIMAL(12, 4), -- After-hours trading price
+    pre_market DECIMAL(12, 4), -- Pre-market trading price
     shares_outstanding BIGINT,
-    market_cap DECIMAL(20, 2) NOT NULL,
+    market_cap DECIMAL(20, 2),
+    company_name VARCHAR(255), -- Company name from market metadata
+    sector VARCHAR(100), -- Sector from market metadata
+    industry VARCHAR(100), -- Industry from market metadata
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     
     PRIMARY KEY (symbol, date)
@@ -77,10 +66,6 @@ CREATE TABLE IF NOT EXISTS composition_changes (
 
 -- DuckDB specific indexes and optimizations
 -- Create indexes for analytical queries
-CREATE INDEX idx_stocks_date ON stocks(date);
-CREATE INDEX idx_stocks_symbol ON stocks(symbol);
-CREATE INDEX idx_stocks_market_cap_date ON stocks(market_cap DESC, date);
-CREATE INDEX idx_stocks_sp500_rank ON stocks(date, sp500_rank);
 
 CREATE INDEX idx_daily_stock_data_date ON daily_stock_data(date);
 CREATE INDEX idx_daily_stock_data_symbol ON daily_stock_data(symbol);
@@ -96,17 +81,6 @@ CREATE INDEX idx_composition_changes_symbol ON composition_changes(symbol);
 -- Note: DuckDB doesn't support materialized views, so these are regular views
 -- but DuckDB is fast enough for real-time computation
 
--- View to get top 100 stocks by market cap for any date
-CREATE VIEW latest_top_100_stocks AS
-SELECT 
-    s.*,
-    d.close_price,
-    d.volume,
-    s.sp500_rank as rank
-FROM stocks s
-JOIN daily_stock_data d ON s.symbol = d.symbol AND s.date = d.date
-WHERE s.sp500_rank <= 100
-ORDER BY s.date DESC, s.sp500_rank ASC;
 
 -- View for index composition with stock metadata
 CREATE VIEW index_composition_detailed AS

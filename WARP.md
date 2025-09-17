@@ -49,21 +49,6 @@ python scripts/data_acquisition.py --evaluate-only
 docker-compose --profile data-job run data-acquisition --days 30
 ```
 
-### Testing and Code Quality
-```powershell
-# Format code with Black
-black app/ scripts/
-
-# Lint code with Flake8
-flake8 app/ scripts/
-
-# Run tests (when implemented)
-pytest
-
-# Run specific test file
-pytest tests/test_index_service.py -v
-```
-
 ### Database Operations
 ```powershell
 # View database schema (DuckDB CLI)

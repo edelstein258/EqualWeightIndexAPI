@@ -5,12 +5,14 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - DATABASE_URL=duckdb:///app/data/stock_index.duckdb
+      - DATABASE_URL=duckdb:///data/stock_index.duckdb
       - REDIS_URL=redis://redis:6379/0
       - TOP_STOCKS_COUNT=100
     volumes:
       - ./data:/app/data
+      - ./data/schema.sql:/app/data/schema.sql:ro
       - ./app:/app/app
+      - ./exports:/app/exports
     depends_on:
       - redis
     networks:
@@ -33,10 +35,11 @@ services:
     build: .
     container_name: equal-weight-data-job
     environment:
-      - DATABASE_URL=duckdb:///app/data/stock_index.duckdb
+      - DATABASE_URL=duckdb:///data/stock_index.duckdb
       - REDIS_URL=redis://redis:6379/0
     volumes:
       - ./data:/app/data
+      - ./data/schema.sql:/app/data/schema.sql:ro
       - ./scripts:/app/scripts
     depends_on:
       - redis

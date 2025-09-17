@@ -47,6 +47,10 @@ class ExportService:
             "compositions": len(compositions_df),
             "changes": len(changes_df)
         }
+        # log the df heads for debugging
+        logger.info(f"Performance data sample:\n{performance_df.head()}")
+        logger.info(f"Compositions data sample:\n{compositions_df.head()}")
+        logger.info(f"Changes data sample:\n{changes_df.head()}")
 
         # Write to Excel with clean formatting
         self._write_excel(export_path, performance_df, compositions_df, changes_df)

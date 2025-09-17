@@ -42,15 +42,29 @@ class DataRetrievalService:
             return self.db.execute_query(query, [])
     
     def get_composition_data(self, target_date: date = None) -> List[Dict]:
-        """Get composition data with optional date filtering."""
+        """Get composition data with optional date filtering.
+        Uses LEFT JOINs and prefers metadata from daily_stock_data; falls back to stocks if needed.
+        This avoids dropping rows when the stocks table is empty.
+        """
         if target_date:
             query = """
             SELECT 
-                ic.date, ic.symbol, s.company_name, s.sector, s.industry,
-                ic.rank_by_market_cap, ic.market_cap, ic.weight, ic.price,
-                ic.shares_in_index, ic.notional_value
+                ic.date,
+                ic.symbol,
+                COALESCE(d.company_name, s.company_name) AS company_name,
+                COALESCE(d.sector, s.sector) AS sector,
+                COALESCE(d.industry, s.industry) AS industry,
+                ic.rank_by_market_cap,
+                ic.market_cap,
+                ic.weight,
+                ic.price,
+                ic.shares_in_index,
+                ic.notional_value
             FROM index_compositions ic
-            JOIN stocks s ON ic.symbol = s.symbol AND ic.date = s.date
+            LEFT JOIN daily_stock_data d
+              ON d.symbol = ic.symbol AND d.date = ic.date
+            LEFT JOIN stocks s
+              ON s.symbol = ic.symbol AND s.date = ic.date
             WHERE ic.date = ?
             ORDER BY ic.rank_by_market_cap
             """
@@ -58,25 +72,47 @@ class DataRetrievalService:
         else:
             query = """
             SELECT 
-                ic.date, ic.symbol, s.company_name, s.sector, s.industry,
-                ic.rank_by_market_cap, ic.market_cap, ic.weight, ic.price,
-                ic.shares_in_index, ic.notional_value
+                ic.date,
+                ic.symbol,
+                COALESCE(d.company_name, s.company_name) AS company_name,
+                COALESCE(d.sector, s.sector) AS sector,
+                COALESCE(d.industry, s.industry) AS industry,
+                ic.rank_by_market_cap,
+                ic.market_cap,
+                ic.weight,
+                ic.price,
+                ic.shares_in_index,
+                ic.notional_value
             FROM index_compositions ic
-            JOIN stocks s ON ic.symbol = s.symbol AND ic.date = s.date
+            LEFT JOIN daily_stock_data d
+              ON d.symbol = ic.symbol AND d.date = ic.date
+            LEFT JOIN stocks s
+              ON s.symbol = ic.symbol AND s.date = ic.date
             ORDER BY ic.date, ic.rank_by_market_cap
             """
             return self.db.execute_query(query, [])
     
     def get_changes_data(self, start_date: date = None, end_date: date = None) -> List[Dict]:
-        """Get composition changes data with optional date filtering."""
+        """Get composition changes data with optional date filtering.
+        LEFT JOIN to daily_stock_data to enrich with metadata even if stocks is empty.
+        """
         if start_date and end_date:
             query = """
             SELECT 
-                cc.date, cc.symbol, s.company_name, cc.action,
-                cc.previous_rank, cc.new_rank, cc.market_cap,
-                cc.replaced_symbol, cc.reason
+                cc.date,
+                cc.symbol,
+                COALESCE(d.company_name, s.company_name) AS company_name,
+                cc.action,
+                cc.previous_rank,
+                cc.new_rank,
+                cc.market_cap,
+                cc.replaced_symbol,
+                cc.reason
             FROM composition_changes cc
-            LEFT JOIN stocks s ON cc.symbol = s.symbol AND cc.date = s.date
+            LEFT JOIN daily_stock_data d
+              ON d.symbol = cc.symbol AND d.date = cc.date
+            LEFT JOIN stocks s
+              ON s.symbol = cc.symbol AND s.date = cc.date
             WHERE cc.date BETWEEN ? AND ?
             ORDER BY cc.date DESC, cc.action, cc.symbol
             """
@@ -84,11 +120,20 @@ class DataRetrievalService:
         else:
             query = """
             SELECT 
-                cc.date, cc.symbol, s.company_name, cc.action,
-                cc.previous_rank, cc.new_rank, cc.market_cap,
-                cc.replaced_symbol, cc.reason
+                cc.date,
+                cc.symbol,
+                COALESCE(d.company_name, s.company_name) AS company_name,
+                cc.action,
+                cc.previous_rank,
+                cc.new_rank,
+                cc.market_cap,
+                cc.replaced_symbol,
+                cc.reason
             FROM composition_changes cc
-            LEFT JOIN stocks s ON cc.symbol = s.symbol AND cc.date = s.date
+            LEFT JOIN daily_stock_data d
+              ON d.symbol = cc.symbol AND d.date = cc.date
+            LEFT JOIN stocks s
+              ON s.symbol = cc.symbol AND s.date = cc.date
             ORDER BY cc.date DESC, cc.action, cc.symbol
             """
             return self.db.execute_query(query, [])
