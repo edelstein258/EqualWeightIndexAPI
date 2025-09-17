@@ -7,13 +7,13 @@ from pathlib import Path
 from typing import Dict
 
 import pandas as pd
-import structlog
+import logging
 
 from app.core.config import get_settings
 from app.core.database import DatabaseManager, get_db
 from app.services.data_service import DataRetrievalService
 
-logger = structlog.get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 
 class ExportService:
@@ -53,7 +53,7 @@ class ExportService:
         
         file_size = export_path.stat().st_size if export_path.exists() else 0
 
-        logger.info("Export created", path=str(export_path), size=file_size, counts=counts)
+        logger.info(f"Export created path={export_path} size={file_size} counts={counts}")
         return {
             "export_file": str(export_path),
             "file_size": file_size,

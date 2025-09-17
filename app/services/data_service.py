@@ -6,12 +6,12 @@ from datetime import date, datetime
 from typing import Dict, List, Optional
 
 import pandas as pd
-import structlog
+import logging
 from app.core.config import get_settings
 from app.core.database import DatabaseManager, get_db
 from app.core.cache import CacheManager, get_cache, CacheKeys
 
-logger = structlog.get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 
 class DataRetrievalService:
@@ -109,7 +109,7 @@ class DataRetrievalService:
         Returns:
             Dictionary with simplified performance data
         """
-        logger.info("Getting index performance", start_date=start_date, end_date=end_date)
+        logger.info(f"Getting index performance start_date={start_date} end_date={end_date}")
         
         # Check cache first
         cache_key = CacheKeys.index_performance(start_date.isoformat(), end_date.isoformat())
@@ -134,11 +134,11 @@ class DataRetrievalService:
             # Cache the result
             self.cache.set(cache_key, response_data, ttl=self.settings.cache_ttl)
             
-            logger.info("Performance data retrieved from database", records=len(result))
+            logger.info(f"Performance data retrieved from database records={len(result)}")
             return response_data
             
         except Exception as e:
-            logger.error("Failed to get performance data", error=str(e))
+            logger.error(f"Failed to get performance data: {e}", exc_info=True)
             return {
                 "success": False,
                 "error": str(e),
@@ -159,7 +159,7 @@ class DataRetrievalService:
         Returns:
             Dictionary with composition data (no analytics)
         """
-        logger.info("Getting index composition", date=target_date)
+        logger.info(f"Getting index composition date={target_date}")
         
         # Check cache first
         cache_key = CacheKeys.index_composition(target_date.isoformat())
@@ -184,11 +184,11 @@ class DataRetrievalService:
             # Cache the result
             self.cache.set(cache_key, response_data, ttl=self.settings.cache_ttl)
             
-            logger.info("Composition data retrieved", date=target_date, stocks=len(result))
+            logger.info(f"Composition data retrieved date={target_date} stocks={len(result)}")
             return response_data
             
         except Exception as e:
-            logger.error("Failed to get composition data", date=target_date, error=str(e))
+            logger.error(f"Failed to get composition data for date={target_date}: {e}", exc_info=True)
             return {
                 "success": False,
                 "error": str(e),
@@ -212,7 +212,7 @@ class DataRetrievalService:
         Returns:
             Dictionary with composition changes data
         """
-        logger.info("Getting composition changes", start_date=start_date, end_date=end_date)
+        logger.info(f"Getting composition changes start_date={start_date} end_date={end_date}")
         
         # Check cache first
         cache_key = CacheKeys.composition_changes(start_date.isoformat(), end_date.isoformat())
@@ -245,11 +245,11 @@ class DataRetrievalService:
             # Cache the result
             self.cache.set(cache_key, response_data, ttl=self.settings.cache_ttl)
             
-            logger.info("Composition changes retrieved", changes=len(result))
+            logger.info(f"Composition changes retrieved changes={len(result)}")
             return response_data
             
         except Exception as e:
-            logger.error("Failed to get composition changes", error=str(e))
+            logger.error(f"Failed to get composition changes: {e}", exc_info=True)
             return {
                 "success": False,
                 "error": str(e),
@@ -289,7 +289,7 @@ class DataRetrievalService:
             return analytics
             
         except Exception as e:
-            logger.error("Failed to calculate changes analytics", error=str(e))
+            logger.error(f"Failed to calculate changes analytics: {e}", exc_info=True)
             return {}
 
     def _create_changes_summary(self, changes_data: List[Dict]) -> Dict:
@@ -318,7 +318,7 @@ class DataRetrievalService:
             return summary_by_date
             
         except Exception as e:
-            logger.error("Failed to create changes summary", error=str(e))
+            logger.error(f"Failed to create changes summary: {e}", exc_info=True)
             return {}
 
     async def get_latest_performance(self) -> Optional[Dict]:
@@ -333,7 +333,7 @@ class DataRetrievalService:
             return result[0] if result else None
             
         except Exception as e:
-            logger.error("Failed to get latest performance", error=str(e))
+            logger.error(f"Failed to get latest performance: {e}", exc_info=True)
             return None
 
     async def get_performance_summary(self) -> Dict:
@@ -365,5 +365,5 @@ class DataRetrievalService:
             return {"success": False, "error": "No performance data found"}
             
         except Exception as e:
-            logger.error("Failed to get performance summary", error=str(e))
+            logger.error(f"Failed to get performance summary: {e}", exc_info=True)
             return {"success": False, "error": str(e)}

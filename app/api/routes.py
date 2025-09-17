@@ -6,7 +6,7 @@ from datetime import date, datetime
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query, Depends
-import structlog
+import logging
 
 from app.models.schemas import (
     BuildIndexRequest, BuildIndexResponse,
@@ -19,7 +19,7 @@ from app.services.index_service import IndexConstructionService
 from app.services.data_service import DataRetrievalService
 from app.services.export_service import ExportService
 
-logger = structlog.get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 # Create main API router - centralized routing for better organization
 # All endpoints are grouped here for consistent middleware application
@@ -43,7 +43,7 @@ async def build_index(
     4. Detecting composition changes
     """
     try:
-        logger.info("Building index", start_date=request.start_date, end_date=request.end_date)
+        logger.info(f"Building index start_date={request.start_date} end_date={request.end_date}")
         
         # Business logic separated into service layer for testability and reuse
         index_service = IndexConstructionService(db=db)
@@ -72,7 +72,7 @@ async def build_index(
         )
         
     except Exception as e:
-        logger.error("Failed to build index", error=str(e))
+        logger.error(f"Failed to build index: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to build index: {str(e)}")
 
 
@@ -96,7 +96,7 @@ async def get_index_performance(
         if end_date < start_date:
             raise HTTPException(status_code=400, detail="End date must be after start date")
         
-        logger.info("Getting index performance", start_date=start_date, end_date=end_date)
+        logger.info(f"Getting index performance start_date={start_date} end_date={end_date}")
         
         # Inject both database and cache dependencies for optimal performance
         data_service = DataRetrievalService(db=db, cache=cache)
@@ -119,7 +119,7 @@ async def get_index_performance(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Failed to get performance data", error=str(e))
+        logger.error(f"Failed to get performance data: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to get performance data: {str(e)}")
 
 
@@ -136,7 +136,7 @@ async def get_index_composition(
     market caps, and other relevant data.
     """
     try:
-        logger.info("Getting index composition", date=date)
+        logger.info(f"Getting index composition date={date}")
         
         # Initialize data retrieval service
         data_service = DataRetrievalService(db=db, cache=cache)
@@ -155,7 +155,7 @@ async def get_index_composition(
         )
         
     except Exception as e:
-        logger.error("Failed to get composition data", error=str(e))
+        logger.error(f"Failed to get composition data: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to get composition data: {str(e)}")
 
 
@@ -176,7 +176,7 @@ async def get_composition_changes(
         if end_date < start_date:
             raise HTTPException(status_code=400, detail="End date must be after start date")
         
-        logger.info("Getting composition changes", start_date=start_date, end_date=end_date)
+        logger.info(f"Getting composition changes start_date={start_date} end_date={end_date}")
         
         # Initialize data retrieval service
         data_service = DataRetrievalService(db=db, cache=cache)
@@ -199,7 +199,7 @@ async def get_composition_changes(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Failed to get composition changes", error=str(e))
+        logger.error(f"Failed to get composition changes: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to get composition changes: {str(e)}")
 
 
@@ -232,7 +232,7 @@ async def export_data(
         )
         
     except Exception as e:
-        logger.error("Failed to export data", error=str(e))
+        logger.error(f"Failed to export data: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to export data: {str(e)}")
 
 
@@ -250,7 +250,7 @@ async def get_cache_stats(cache: CacheManager = Depends(get_cache)):
             "timestamp": datetime.now()  # Include timestamp for trend analysis
         }
     except Exception as e:
-        logger.error("Failed to get cache stats", error=str(e))
+        logger.error(f"Failed to get cache stats: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to get cache stats: {str(e)}")
 
 
@@ -271,7 +271,7 @@ async def clear_cache(
             cache.flush_all()
             message = "Cleared entire cache"
         
-        logger.info("Cache cleared", pattern=pattern)
+        logger.info(f"Cache cleared pattern={pattern}")
         return {
             "success": True,
             "message": message,
@@ -279,7 +279,7 @@ async def clear_cache(
         }
         
     except Exception as e:
-        logger.error("Failed to clear cache", error=str(e))
+        logger.error(f"Failed to clear cache: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to clear cache: {str(e)}")
 
 
@@ -309,5 +309,5 @@ async def get_database_stats(db: DatabaseManager = Depends(get_db)):
         }
         
     except Exception as e:
-        logger.error("Failed to get database stats", error=str(e))
+        logger.error(f"Failed to get database stats: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to get database stats: {str(e)}")

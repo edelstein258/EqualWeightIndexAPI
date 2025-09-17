@@ -10,7 +10,6 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-import structlog
 
 from app.core.config import get_settings
 from app.core.database import init_database, check_database_health
@@ -18,27 +17,16 @@ from app.core.cache import get_cache
 from app.models.schemas import HealthResponse, ErrorResponse
 from app.api.routes import api_router
 
-# Configure structured logging for better observability and debugging
-# JSON format is essential for log aggregation systems like ELK stack
-structlog.configure(
-    processors=[
-        structlog.stdlib.filter_by_level,  # Respect Python logging levels
-        structlog.stdlib.add_logger_name,  # Include module name for debugging
-        structlog.stdlib.add_log_level,    # Include log level in output
-        structlog.stdlib.PositionalArgumentsFormatter(),
-        structlog.processors.TimeStamper(fmt="iso"),  # ISO timestamps for consistency
-        structlog.processors.StackInfoRenderer(),     # Include stack traces
-        structlog.processors.format_exc_info,         # Format exceptions properly
-        structlog.processors.UnicodeDecoder(),        # Handle international characters
-        structlog.processors.JSONRenderer()           # JSON output for log parsing
-    ],
-    context_class=dict,
-    logger_factory=structlog.stdlib.LoggerFactory(),
-    wrapper_class=structlog.stdlib.BoundLogger,
-    cache_logger_on_first_use=True,  # Performance optimization
+# --- Logging Configuration ---
+# Standard logging setup. INFO level is used to capture all relevant logs.
+settings = get_settings()
+logging.basicConfig(
+    level=settings.log_level.upper(), 
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
+# ---
 
-logger = structlog.get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -47,7 +35,7 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     
     # Startup - Initialize all dependencies before accepting requests
-    logger.info("Starting Equal Weight Index API", version=settings.api_version)
+    logger.info(f"Starting Equal Weight Index API {settings.api_version}")
     
     try:
         # Initialize database schema - must happen before any API calls
@@ -67,7 +55,7 @@ async def lifespan(app: FastAPI):
         
     except Exception as e:
         # Fail fast on startup errors - better than accepting requests that will fail
-        logger.error("Failed to initialize application", error=str(e))
+        logger.error(f"Failed to initialize application: {e}", exc_info=True)
         sys.exit(1)
     
     yield
@@ -106,11 +94,8 @@ async def global_exception_handler(request: Request, exc: Exception):
     """Global exception handler."""
     # Log full exception details for debugging while hiding sensitive info from client
     logger.error(
-        "Unhandled exception",
-        path=request.url.path,
-        method=request.method,
-        error=str(exc),
-        exc_info=exc  # Include full traceback in logs
+        f"Unhandled exception {request.method} {request.url.path}: {exc}",
+        exc_info=True
     )
     
     # Return sanitized error response to client
@@ -163,7 +148,7 @@ async def health_check():
         )
         
     except Exception as e:
-        logger.error("Health check failed", error=str(e))
+        logger.error(f"Health check failed: {e}", exc_info=True)
         return HealthResponse(
             status="unhealthy",
             database={"status": "unknown", "error": str(e)},

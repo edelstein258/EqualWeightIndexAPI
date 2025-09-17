@@ -30,10 +30,9 @@ class DatabaseManager:
         """Get or create a DuckDB connection."""
         if self._connection is None:
             db_path = self.settings.database_path
+            logger.info(f"Connecting to DuckDB at: {db_path}")
             # Create data directory if it doesn't exist - prevents startup failures
             db_path.parent.mkdir(parents=True, exist_ok=True)
-            
-            logger.info(f"Connecting to DuckDB at: {db_path}")
             # DuckDB creates the file if it doesn't exist
             self._connection = duckdb.connect(str(db_path))
             
